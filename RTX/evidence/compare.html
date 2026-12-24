@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>漫步莲 · 光影对照</title>
+<style>
+:root{color-scheme:dark;--pink:#f8c6d8;--line:#343543;--muted:#b3b4c5}
+*{box-sizing:border-box}
+body{background:#101117;color:#faf9fe;font:15px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;margin:0}
+main{width:min(96vw,1600px,calc((100dvh - 183px)*16/9));min-width:min(96vw,760px);margin:0 auto;padding-top:18px}
+header,footer,nav,.modes{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+header,footer{justify-content:space-between}nav{margin:10px 0 14px}
+h1{font-size:22px;letter-spacing:1px;font-weight:600;margin:0}p,footer{color:var(--muted);font-size:13px}
+header small{color:var(--pink);font:600 12px "Segoe UI",sans-serif;letter-spacing:2px;margin-left:10px}
+button,a{font:inherit;cursor:pointer;text-decoration:none;color:var(--muted)}
+button{border:1px solid transparent;background:none;padding:5px 12px;border-radius:8px;font-size:14px}
+.modes{border:1px solid var(--line);border-radius:11px;padding:3px;gap:0}
+button:hover,a:hover{color:#fff;background:#252631}
+nav button[aria-pressed=true]{background:#303040;color:#fff}
+.modes button[aria-pressed=true]{background:var(--pink);color:#271e29;font-weight:600}
+figure{--split:50%;margin:0;position:relative;width:100%;aspect-ratio:16/9;background:#171920;overflow:hidden;border-radius:9px;isolation:isolate}
+figure img{position:absolute;display:block;width:100%;height:100%;top:0;left:0;user-select:none}
+#b{clip-path:inset(0 0 0 var(--split))}
+#bar{position:absolute;height:100%;width:2px;background:#fff;left:var(--split);translate:-50% 0;box-shadow:0 0 10px #10101a7d}
+#bar:after{content:'‹  ›';position:absolute;left:1px;top:50%;translate:-50% -50%;display:grid;place-items:center;white-space:pre;width:38px;height:38px;border-radius:50%;background:#fff;color:#1b1b25;font:bold 20px Arial;box-shadow:0 2px 12px #12141e55}
+.label{position:absolute;top:16px;left:16px;background:#0a0c18b8;padding:5px 12px;border-radius:6px;color:white;font-size:13px}
+#right{left:auto;right:16px}
+#slider{position:absolute;inset:0;width:100%;height:100%;cursor:ew-resize;opacity:0;margin:0;touch-action:pan-y}
+figure:focus-within{outline:2px solid var(--pink);outline-offset:3px}
+footer{padding:12px 0 18px}footer div{display:flex;gap:16px}
+a{text-decoration:underline;text-underline-offset:4px}
+@media(max-width:720px){main{padding-top:12px}h1{width:100%;margin-bottom:8px}button{font-size:13px;padding:5px 8px}nav{gap:0}footer{font-size:12px}.label{top:6px;left:6px;font-size:11px}#right{right:6px}}
+</style>
+<main>
+<header>
+<h1>漫步莲 · 光影对照 <small>HASUCAMPUS</small></h1>
+<div class="modes" aria-label="右侧渲染模式">
+<button data-mode="dxr">仅光追</button><button data-mode="quality">光追 + DLSS 质量</button><button data-mode="dlaa">光追 + DLAA</button>
+</div>
+</header>
+<nav aria-label="拍摄位置">
+<button data-spot="stage-night">野外舞台 · 夜晚</button><button data-spot="avenue-day">林荫道 · 白天</button><button data-spot="garden-dusk">屋顶花园 · 黄昏</button><button data-spot="classroom-day">教室 · 白天</button>
+</nav>
+<figure>
+<img id="a" alt="原版"><img id="b" alt="增强版">
+<span class="label" id="left">原版</span><span class="label" id="right"></span>
+<div id="bar"></div><input id="slider" type="range" min="0" max="100" step="0.1" value="50" aria-label="移动对比分界线">
+</figure>
+<footer><span>拖动分界线查看同机位实拍，按住空格查看原版。</span>
+<div><span>1600 × 900</span><a id="openA" target="_blank" rel="noopener">原版大图</a><a id="openB" target="_blank" rel="noopener">增强大图</a></div></footer>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+let spot='stage-night',mode='dlaa';
+function sync(){
+ for(const el of document.querySelectorAll('button')){
+  const active=el.dataset.spot===spot||el.dataset.mode===mode;
+  el.setAttribute('aria-pressed',active);
+  if(active&&el.dataset.mode)$('#right').textContent=el.textContent;
+ }
+ $('#a').src=$('#openA').href=spot+'-original.png';
+ $('#b').src=$('#openB').href=spot+'-'+mode+'.png';
+}
+for(const el of document.querySelectorAll('button'))el.onclick=()=>{
+ spot=el.dataset.spot||spot;mode=el.dataset.mode||mode;sync();
+};
+function split(v){
+ $('figure').style.setProperty('--split',v+'%');
+ $('#left').hidden=v<10;$('#right').hidden=v>80;
+}
+$('#slider').oninput=e=>split(+e.target.value);
+onkeydown=e=>{if(e.code==='Space'){e.preventDefault();split(100)}};
+onkeyup=e=>{if(e.code==='Space')split(+$('#slider').value)};
+onblur=()=>split(+$('#slider').value);
+sync();
+</script>
+</html>

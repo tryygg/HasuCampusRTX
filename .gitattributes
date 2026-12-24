@@ -1,0 +1,10 @@
+* -text
+*.bin binary
+*.cso binary
+*.dll binary
+*.exe binary
+*.lib binary
+*.mp3 binary
+*.mp4 binary
+*.webp binary
+*.zip binary
