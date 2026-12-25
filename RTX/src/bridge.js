@@ -118,6 +118,7 @@ function geometry(scene,room){
  return cursor>0;
 }
 function selectLights(eye){
+ if(sceneRef.userData.localLighting){lightCell="";lightData.fill(0);lightColors.fill(0);return;}
  const cell=[Math.floor(eye.x/6),Math.floor(eye.z/6)].join();
  if(cell===lightCell)return;
  lightCell=cell;lightData.fill(0);lightColors.fill(0);

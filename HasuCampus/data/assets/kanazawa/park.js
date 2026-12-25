@@ -1,0 +1,455 @@
+import {climate,weatherShader} from "../climate.js";
+// Kanazawa. Local +X is right of bearing 242 degrees, +Z points inland.
+// World-space surfaces, shared campus renderer and DXR depth buffer.
+const common=`
+precision highp float;
+${weatherShader}
+uniform vec3 sun;
+uniform float dusk,night,dawn,clock;
+float sat(float a){return clamp(a,0.,1.);}
+float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*vec3(.1031,.103,.0973));q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float noise(vec2 p){
+ vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+ return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+}
+float fbm(vec2 p){float a=.5,v=0.;for(int i=0;i<5;i++){v+=noise(p)*a;p=mat2(1.62,1.18,-1.18,1.62)*p+7.41;a*=.5;}return v;}
+vec3 horizon(vec3 d){
+ float s=pow(max(0.,dot(d,sun)),5.);
+ vec3 h=mix(vec3(.74,.884,.936),vec3(1.05,.761,.647)+s*vec3(.24,.182,.081),dusk);
+ h=mix(h,vec3(1.,.804,.796),dawn);
+ return mix(h,vec3(.083,.113,.20),night);
+}
+vec3 sky(vec3 d){
+ float up=sat(d.y);
+ float nearSun=max(0.,dot(d,sun));
+ vec3 hi=mix(vec3(.205,.643,.907),vec3(.373,.692,.727),dusk);
+ hi=mix(hi,vec3(.419,.614,.808),dawn);
+ hi=mix(hi,vec3(.019,.039,.133),night);
+ vec3 col=mix(horizon(d),hi,1.-exp(-up*5.6));
+ vec2 p=d.xz/(up+.045)+vec2(clock*.002,0.);
+ float h=fbm(p*vec2(1.63,2.34)+.35*fbm(p*2.2));
+ float clouds=smoothstep(.445,.73,h)*smoothstep(.012,.165,up);
+ vec3 cloud=mix(vec3(.99,.998,1.),mix(vec3(1.,.752,.67),vec3(1.,.945,.86),up*1.9),dusk);
+ col=mix(col,mix(cloud,vec3(.157,.174,.265),night),clouds*(1.-.61*night));
+ float a=length(d-sun);float glow=exp(-a*6.8)+.37*exp(-a*2.8);
+ col+=vec3(1.,.78,.43)*glow*(.136+.302*dusk+.18*dawn)*(1.-night);
+ col+=vec3(1.,.96,.79)*(1.-smoothstep(.014,.0164,a))*(1.-.78*night);
+ if(night>.1){
+  vec2 s=d.xz/(1.06+d.y)*354.;
+  col+=vec3(.76,.86,1.)*smoothstep(.991,1.,hash(floor(s)))*(1.-smoothstep(.055,.26,length(fract(s)-.5)))*smoothstep(.03,.3,up);
+ }
+ return wxSky(col,d,night,dusk);
+}
+`;
+const vertex=`
+in vec4 parkTone;
+out vec3 wp,nrm;
+out vec4 color;
+void main(){
+ vec4 p=modelMatrix*vec4(position,1.);
+ wp=p.xyz;nrm=mat3(modelMatrix)*normal;color=parkTone;
+ gl_Position=projectionMatrix*viewMatrix*p;
+}`;
+const fragment=common+`
+in vec3 wp,nrm;
+in vec4 color;
+uniform sampler2D relief,atlas;
+uniform mat4 lightMatrix;
+out vec4 o;
+float shadow(vec3 p){
+ vec3 st=(lightMatrix*vec4(p,1.)).xyz*.5+.5;
+ if(any(lessThan(st,vec3(.001)))||any(greaterThan(st,vec3(.999))))return 1.;
+ float a=0.;
+ vec2 v=vec2(.67,.74);
+ for(int i=0;i<12;i++){
+  v=mat2(-.737369,.67549,-.67549,-.737369)*v;
+  a+=step(st.z-.00052,textureLod(relief,st.xy+v*sqrt(float(i)+.5)*.000207,0.).x);
+ }
+ return a/12.;
+}
+vec3 atmospheric(vec3 col,vec3 d,float r){
+ float density=.000133+.000041*dawn+.000023*dusk;
+ float s=max(0.,dot(sun,d));
+ float low=1.-smoothstep(-70.,80.,wp.y);
+ float f=1.-exp(-r*density*(1.+.44*low));
+ vec3 haze=mix(vec3(.526,.705,.805),vec3(.774,.637,.641),dusk);
+ haze=mix(haze,vec3(.087,.103,.174),night);
+ vec3 distant=mix(haze,horizon(d),smoothstep(1900.,24200.,r));
+ vec3 air=mix(col,distant,f*(1.-.34*night));
+ air+=pow(s,9.)*(1.-exp(-r*.00057))*dusk*vec3(.279,.185,.098);
+ return air;
+}
+void main(){
+ vec3 ray=wp-cameraPosition;
+ float dist=length(ray);
+ vec3 d=ray/max(.00001,dist);
+ vec3 n=normalize(cross(dFdx(wp),dFdy(wp)));
+ #if CATEGORY==0
+ n=normalize(nrm);
+ #endif
+ if(dot(n,d)>0.)n=-n;
+ float light=max(0.,dot(n,sun));
+ float glint=pow(max(0.,dot(reflect(d,n),sun)),36.);
+ float tw=dawn+dusk;
+ vec3 albedo=color.rgb,emit=vec3(0.);
+ float occ=1.;
+ #if CATEGORY==0
+ int k=int(color.w+.5);
+ vec2 uv=wp.xz+vec2(.32,.62)*wp.y;
+ occ=shadow(wp+vec3(0,.002,0));
+ if(k==1||k==2||k==9||k==11||k==5){
+   albedo=pow(max(albedo,.001),vec3(.64))*(.78+.16*noise(uv*22.));
+   emit+=vec3(1.,.71,.43)*(.55*glint+.09*pow(1.-abs(dot(d,n)),3.))*(1.-night)*occ;
+   if(k==2)emit+=vec3(.39,.225,.107)*dusk*occ*max(n.y,0.);
+ }else if(k<16){
+   albedo=pow(max(albedo,.001),vec3(.64))*(.97+.22*noise(uv*(k>=6&&k<=8?vec2(7.,122.):vec2(84.))));
+   if(k>=10)albedo*=vec3(.93,1.,1.12);
+ }else if(k==18){
+   albedo=vec3(.69,.51,.404)*(.76+.35*noise(uv*16.)+.23*color.g);
+ }else if(k>=30){
+   albedo=mix(vec3(.184,.40,.247),vec3(.53,.664,.256),sat(color.g*1.35))*(.77+.28*color.r);
+   if(k==31)albedo*=vec3(1.4,1.17,.96);
+   n=normalize(.66*n+vec3(0,.7,0));
+   light=.61*max(dot(n,sun),0.)+.15;occ=1.;
+ }else{
+   float m=dot(color.rgb,vec3(.31,.57,.12));
+   albedo=mix(vec3(.223,.426,.163),vec3(.642,.78,.248),sat(m*1.47));
+   albedo*=.84+.24*noise(uv*12.)+.11*noise(uv);
+   albedo=mix(albedo,albedo*vec3(1.28,1.02,.85),dusk);
+   n=normalize(mix(n,vec3(0,1,0),.74));light=max(0.,dot(n,sun));
+ }
+ if(night>.0)for(int i=0;i<3;i++){
+   vec3 lamp=i==0?vec3(-6.59,.34,-2.02):i==1?vec3(-3.45,.34,-1.45):vec3(-.87,.92,-.48);
+   vec3 l=lamp-wp;
+   emit+=night*albedo*vec3(1.,.73,.355)*(.33+.35*abs(dot(n,normalize(l))))/(1.+dot(l,l)*1.25);
+ }
+ #elif CATEGORY==1
+ float rank=floor(color.w*255./64.);
+ float id=fract(color.w*255./64.);
+ float roof=smoothstep(.4,.78,n.y);
+ vec3 tile=mix(vec3(.219,.254,.311),vec3(.443,.404,.38),id);
+ tile=mix(tile,color.rgb*.91,step(1.5,rank)*.87);
+ if(id<.068)tile=vec3(.515,.271,.209);
+ albedo=mix(color.rgb,tile*1.14,roof);
+ vec2 side=abs(n.x)>abs(n.z)?wp.zy:wp.xy;
+ vec2 grid=side/vec2(2.56,3.32)+id*14.;
+ vec2 window=abs(fract(grid)-.5);
+ float windowMask=(1.-smoothstep(.25,.364,max(window.x,window.y*1.3)))*(1.-roof);
+ float block=hash(floor(grid)+id*45.);
+ albedo*=1.-windowMask*.38;
+ albedo*=.938+.117*smoothstep(-124.,-62.,wp.y);
+ emit+=vec3(1.,.75,.395)*windowMask*step(.60,block)*(night*1.48+.32*dusk);
+ emit+=(.29+.66*id)*vec3(1.,.53,.28)*night*.136*(1.-roof);
+ emit+=vec3(.95,.78,.49)*glint*windowMask*(.36+tw*.55);
+ #elif CATEGORY==2
+ vec2 coord=vec2(-.46947156*wp.x+.88294759*wp.z,.88294759*wp.x+.46947156*wp.z);
+ vec2 uv=vec2(coord.x+5650.,3050.-coord.y)/8192.;
+ vec4 mask=texture(atlas,uv);
+ if(min(uv.x,uv.y)<0.||max(uv.x,uv.y)>1.)mask=vec4(0.);
+ float forest=noise(wp.xz*.032)*.28+noise(wp.xz*.008)*.36+noise(wp.xz*.106)*.36;
+ vec3 woods=mix(vec3(.121,.265,.217),vec3(.445,.579,.237),forest);
+ albedo=mix(woods,vec3(.583,.564,.493),smoothstep(.04,.77,mask.b));
+ if(dist<95.){albedo=mix(vec3(.31,.506,.179)*(.82+.24*noise(wp.xz*1.35)+.13*noise(wp.xz*12.)),albedo,smoothstep(18.,78.,dist));occ=shadow(wp);}
+ float water=smoothstep(.24,.6,mask.r);
+ float road=smoothstep(.14,.42,mask.g);
+ albedo=mix(albedo,vec3(.18,.455,.54),water);
+ emit+=water*vec3(.229,.248,.252)*(.6+.35*noise(wp.xz*.56+clock*.12))*(1.-night);
+ albedo=mix(albedo,vec3(.524,.50,.482),road*.96);
+ emit+=road*vec3(1.,.64,.262)*(.08+.35*noise(floor(wp.xz*.115)))*(night+.15*dusk);
+ // Continue the imported footpath over the surveyed slope.
+ if(dist<80.&&wp.z>7.){
+  float dz=wp.z-10.18;
+  float right=wp.x-6.6-.27*dz-1.46*(1.-cos(dz*.25));
+  float left=wp.x+11.68+1.67*dz/(1.+.066*dz);
+  float wear=.117*noise(wp.xz*11.)+.047*noise(wp.xz*3.);
+  float trail=max((1.-smoothstep(.61,.71,abs(right)-wear))*smoothstep(-.62,-.22,dz+.46*right),
+    (1.-smoothstep(.70,.84,abs(left)*.55-wear))*smoothstep(-1.35,-.32,dz-.38*(wp.x+11.4)));
+  vec3 gravel=vec3(.69,.51,.404)*(.81+.35*noise(wp.xz*16.));
+  albedo=mix(albedo,gravel,trail*(1.-smoothstep(9.,27.,dz)));
+ }
+ if(dist<94.)albedo*=1.-mask.a*.42;
+ float hills=smoothstep(2250.,6300.,dist);
+ albedo=mix(albedo,vec3(.16,.308,.344)*(.88+.21*forest),hills);
+ #else
+ albedo*=.74+.33*noise(wp.xz*1.76)+.25*noise(wp.xy*2.2);
+ albedo=mix(albedo,vec3(.20,.36,.23),.17);
+ n=normalize(n+vec3(0,.84,0));light=.55*max(0.,dot(n,sun))+.23;
+ #endif
+ vec3 shade=mix(vec3(.686,.722,.774),vec3(.592,.508,.588),tw);
+ vec3 key=mix(vec3(.687,.615,.487),vec3(1.144,.838,.45),tw);
+ float diff=mix(sqrt(light),smoothstep(-.045,.45,light),.37);
+ vec3 tint=shade*(.74+.245*max(n.y,0.))+key*occ*diff;
+ #if CATEGORY==0
+ if(int(color.w+.5)>=16&&int(color.w+.5)<30)tint+=dusk*vec3(.42,.284,.076)*occ;
+ #endif
+ tint=mix(tint,vec3(.117,.167,.241)*(.75+.37*max(0.,n.y)+diff*.63),night);
+ vec3 col=albedo*tint+emit;
+ #if CATEGORY==0
+ if(k>=30){
+   if(k!=30&&wxLand.z>.05&&wxNoise(wp.xz*1.9+wp.y*1.5)<wxLand.z*.65&&color.g>.145)discard;
+   col=wxLeaf(col,wp,n.y,night,0.,k==30?1.:.07);
+ }else{
+   if(k>=16&&k!=18)col=wxGrass(col);
+   col=wxGround(col,wp,n,night,dusk);
+ }
+ #elif CATEGORY==1
+ col=wxGround(col,wp,n,night,dusk);
+ #elif CATEGORY==2
+ if(water<.1){
+  if(road<.1)col=wxGrass(col);
+  col=wxGround(col,wp,n,night,dusk);
+ }
+ #else
+ if(dist<95.&&wxLand.z>.05&&wxNoise(wp.zx*1.17+wp.y*.77)<wxLand.z*.57&&color.g>.226)discard;
+ col=wxLeaf(col,wp,n.y,night,0.,.23);
+ #endif
+ col=wxAerial(atmospheric(col,d,dist),wp,night,dusk,mix(.77,.041,smoothstep(15.,370.,dist)));
+ o=vec4(col,1.);
+}
+`;
+
+const mix=(a,b,t)=>a+(b-a)*t;
+const clamp=(a,b,c)=>Math.min(c,Math.max(b,a));
+export function createPark({campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,bn,un,hn,qt:Geometry,Jt:Attribute,zi,De,xs,$i,pe,Vn,No,Ze,Ve,Pi,oe}){
+ const scene=new $n(),disposed=new Set();
+ scene.name="Kanazawa / Utatsuyama";
+ // Light pools on the seats and sign are shaded locally, with no campus lamps.
+ scene.userData.localLighting=true;
+ const shadow=new un(3072,3072,{depthTexture:new xs(3072,3072,$i)});
+ const surface=new un(2,2,{type:Vn,depthTexture:new xs(2,2,$i),minFilter:pe,magFilter:pe});
+ const sun=new X(),lightCam=new zi(-18,18,14,-14,.1,95),lightMatrix=new Nt();
+ const shared={...climate.uniforms,sun:se(sun),dusk:se(1),night:se(0),dawn:se(0),clock:se(0),atlas:se(null),relief:se(shadow.depthTexture),lightMatrix:se(lightMatrix)};
+ const depth=new De({glslVersion:No,side:Ze,vertexShader:'void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:'out vec4 o;void main(){o=vec4(1.);}'});
+ const paint=[0,1,2,3].map(i=>{
+  const m=new De({glslVersion:No,side:Ze,defines:{CATEGORY:i},vertexShader:vertex,fragmentShader:fragment,uniforms:shared});
+  m.defaultAttributeValues.parkTone=[0,0,0,0];m.defaultAttributeValues.normal=[0,1,0];m.userData.depth=depth;
+  return m;
+ });
+ const rays=se(new Nt()),eye=se(new Nt());
+ const skyMat=Ar(common+`
+  uniform mat4 rays,eye;
+  void main(){
+   vec3 d=normalize(mat3(eye)*(rays*vec4(2.*st-1.,1.,1.)).xyz);
+   o=vec4(sky(d),1.);
+  }
+ `,{...shared,rays,eye});
+ const skyMesh=new Mesh(new bn(2,2),skyMat);skyMesh.renderOrder=-1000;skyMesh.frustumCulled=false;skyMesh.userData.noShadow=true;scene.add(skyMesh);
+ const post=new $n(),quad=new Uo();
+ const finalMat=Ar(`
+  uniform sampler2D beauty;
+  uniform float dusk,night;
+  void main(){
+    vec2 pixel=1./vec2(textureSize(beauty,0));
+    vec3 c=texture(beauty,st).rgb;
+    vec3 glow=vec3(0.);
+    vec3 soft=vec3(0.);
+    for(int i=0;i<8;i++){
+      float t=float(i)+.5;
+      vec2 p=vec2(sin(t*2.4),cos(t*2.4))*pixel;
+      glow+=max(vec3(0.),textureLod(beauty,st+p*(1.+t*1.49),0.).rgb-vec3(.84-.26*night));
+      soft+=textureLod(beauty,st+p*.68,0.).rgb;
+    }
+    c=mix(c,soft*.125,.43)+glow*(.026+.016*night);
+    c*=1.015-.122*dot(st-.5,st-.5);
+    c=mix(c,vec3(1.)-.154*exp(-(c-.846)*5.8),smoothstep(.81,.97,c));
+    o=vec4(c,1.);
+  }
+ `,{beauty:se(surface.texture),dusk:shared.dusk,night:shared.night});
+ const screen=new Mesh(new bn(2,2),finalMat);screen.frustumCulled=false;post.add(screen);
+ let curb,time="dusk",dirty=true;
+   // Curb centreline sampled from the sill of the Blender railing at 12.5 cm.
+  function edge(u){
+    const a=Math.max(0,Math.min(curb.length-1,(u+10.5)*8));
+    const i=Math.min(Math.floor(a),curb.length-2);
+    return mix(curb[i],curb[i+1],a-i);
+  }
+  // The same coordinates are used for imported vertices, benches and walk bounds.
+  const seats=[[-6.59,-2.02,.75,.215],[-3.45,-1.45,.69,.215]];
+  function solid(u,v){
+    const nearBox=(a,b,w,d)=>Math.hypot(Math.max(Math.abs(a)-w,0),Math.max(Math.abs(b)-d,0))<.175;
+    if(seats.some(([x,z,w,d])=>nearBox(u-x,v-z,w,d)))return true;
+    const x=u+.87,z=v+.48;
+    return nearBox(x*.927+z*.375,z*.927-x*.375,.533,.26);
+  }
+  function lookout(scene,source){
+
+    const {bytes,meshes}=source;
+    let cursor=source.offset;
+    const take=(T,n)=>{const a=new T(bytes,cursor,n);cursor+=a.byteLength;return a;};
+    for(const {id,name,vertices:N,triangles,lo,hi} of meshes){
+      const coords=take(Uint16Array,3*N),normals=take(Int8Array,3*N),rgb=take(Uint8Array,3*N);
+      const idx=take(N<=65535?Uint16Array:Uint32Array,triangles*3);
+      cursor=(cursor+3)&~3;
+      const positions=new Float32Array(3*N),normal=new Float32Array(3*N);
+      const tone=new Float32Array(4*N);
+      const [dx,dy,dz]=lo.map((a,i)=>(hi[i]-a)/65535);
+      const blade=id===20||id===21;
+      const kind=id;
+      for(let i=0,p=0,t=0;i<N;i++,p+=3,t+=4){
+        const u=lo[0]+coords[p]*dx,h=lo[1]+coords[p+1]*dy,v=lo[2]+coords[p+2]*dz;
+        const fall=id===32?3.1:id===31?1.35:id===30?.65:0;
+        positions[p]=u+(id===30?8.75:0);
+        positions[p+1]=h-fall+(id===30?1.43:0);
+        positions[p+2]=v+(id===30?5.15:0);
+        normal[p]=normals[p]/127;
+        normal[p+1]=normals[p+1]/127;normal[p+2]=normals[p+2]/127;
+        tone[t]=rgb[p]/210;tone[t+1]=rgb[p+1]/210;tone[t+2]=rgb[p+2]/210;tone[t+3]=kind;
+
+      }
+      const g=new Geometry();
+      for(const [key,a,stride] of [['position',positions,3],['normal',normal,3],['parkTone',tone,4]])
+        g.setAttribute(key,new Attribute(a,stride));
+      // Own each index array so the inflated source can be released.
+      g.setIndex(new Attribute(idx.slice(),1));
+      const mesh=new Mesh(g,paint[0]);
+      mesh.name='utatsu-'+id+'-'+name;
+      mesh.userData.always=true;
+      if(blade)mesh.userData.noShadow=true;
+
+      scene.add(mesh);
+      if(id===30){
+        // Blender only modelled the western boughs. Continue them about the actual trunk.
+        const [px,pz]=[21.79,-9.03];
+        // A lower pine on the right of the rail frames the city from the path.
+        // It stands close enough to stay behind the viewer at the overlook.
+        const nearPine=mesh.clone();
+        nearPine.name="Lookout pine";
+        nearPine.scale.setScalar(.62);
+        nearPine.position.set(7.85-.62*px,.15,-1.05-.62*pz);
+        scene.add(nearPine);
+        for(const a of [2.16,-2.07]){
+          const crown=mesh.clone(),c=Math.cos(a),s=Math.sin(a);
+          crown.name=mesh.name+(a>0?'-east':'-north');
+          crown.rotation.y=a;
+          crown.position.set(px-c*px-s*pz,a>0?-.25:-.43,pz+s*px-c*pz);
+          scene.add(crown);
+        }
+      }
+    }
+    if(cursor!==bytes.byteLength)throw Error("Invalid Utatsu mesh size");
+    // Carry the open ends of the source path into the grove behind the lookout.
+    const p=[],ix=[];
+    function trail(left,right,cL,cR,dL,dR){
+      let offset=p.length/3;
+      for(let i=0;i<=28;i++){
+        const t=i/28;
+        const curve=(a,b,c)=>(1-t)**2*a+2*t*(1-t)*b+t*t*c;
+        for(const [a,b,c] of [[left,cL,dL],[right,cR,dR]])
+          p.push(curve(a[0],b[0],c[0]),.005-.035*Math.min(1,t*1.6),curve(a[1],b[1],c[1]));
+        const k=offset+2*i;
+        if(i)ix.push(k-2,k,k-1,k-1,k,k+1);
+      }
+    }
+    trail([-3.56,4.36],[-2.94,5.32],[-7.85,6.91],[-6.43,7.34],[-11.8,9.06],[-10.96,10.65]);
+    trail([4.55,2.85],[4.34,3.18],[6.1,4.68],[5.14,5.26],[7.25,9.92],[6.01,10.64]);
+    const trailGeo=new Geometry();
+    trailGeo.setAttribute("position",new Attribute(new Float32Array(p),3));
+    const tints=Array.from({length:p.length/3},()=>[.48,.22,.22,18]).flat();
+    trailGeo.setAttribute("parkTone",new Attribute(new Float32Array(tints),4));
+    trailGeo.setIndex(ix);trailGeo.computeVertexNormals();
+    const path=new Mesh(trailGeo,paint[0]);path.name="Park path";scene.add(path);
+
+  }
+
+ function floor(u,v){
+   if(u< -9.93||u>4.69||v>10.77||solid(u,v))return null;
+   const slope=(edge(u+.12)-edge(u-.12))/.24;
+   return v>=edge(u)+.244*Math.hypot(1,slope)?0:null;
+ }
+ const base=name=>new URL("assets/kanazawa/"+name,document.baseURI).href;
+ async function read(name){
+   const res=await fetch(base(name));
+   if(!res.ok)throw Error(name+" "+res.status);
+   return new Response(res.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+ }
+ function unpack(bytes){
+   const len=new DataView(bytes).getUint32(0,true);
+   const head=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,4,len)));
+   let offset=4+len;
+   if(head.meshes){
+    curb=head.curb;
+    lookout(scene,{bytes,offset,meshes:head.meshes});return;
+   }
+   for(const {type,p,f,lo,hi} of head){
+    const coords=new Uint16Array(bytes,offset,p*3);offset+=p*6;
+    const a=new Float32Array(p*3);
+    for(let k=0;k<3;k++){
+     const scale=(hi[k]-lo[k])/65535;
+     for(let j=k;j<a.length;j+=3)a[j]=lo[k]+coords[j]*scale;
+    }
+    const g=new Geometry();
+    g.setAttribute("position",new Attribute(a,3));
+    if(type!==2){
+     g.setAttribute("parkTone",new Attribute(new Uint8Array(bytes,offset,p*4).slice(),4,true));
+     offset+=p*4;
+    }
+    offset=(offset+3)&~3;
+    const T=p<65536?Uint16Array:Uint32Array;
+    g.setIndex(new Attribute(new T(bytes,offset,3*f).slice(),1));
+    offset=(offset+3*f*T.BYTES_PER_ELEMENT+3)&~3;
+    const mesh=new Mesh(g,paint[type]);
+    mesh.name=["","Kanazawa buildings","Ishikawa terrain","Woodland"][type];
+    g.computeBoundingBox();
+    const bb=g.boundingBox;
+    mesh.userData.noShadow=type===3||bb.distanceToPoint(new X())>650;
+    scene.add(mesh);
+   }
+   if(offset!==bytes.byteLength)throw Error("Invalid region mesh");
+ }
+ async function load(){
+  await Promise.all(["lookout.bin","district.bin","terrain.bin","land.bin"].map(async name=>{
+    const buffer=await read(name);
+    if(name!=="land.bin")return unpack(buffer);
+    if(buffer.byteLength!==4096*4096*4)throw Error("Missing land cover");
+    const map=new hn(new Uint8Array(buffer),4096,4096);
+    map.minFilter=map.magFilter=pe;map.needsUpdate=true;
+    shared.atlas.value=map;
+  }));
+  changeTime("dusk");
+ }
+ function changeTime(name){
+  time=name;const vector={morning:[-.52,.235,.828],day:[-.635,.693,-.36],dusk:[.424,.084,-.901],night:[.31,.39,-.865]}[name];
+  sun.set(...vector).normalize();
+  shared.dawn.value=+(name==="morning");shared.night.value=+(name==="night");shared.dusk.value=+(name==="dusk");
+  dirty=true;
+ }
+ function cast(){
+   lightCam.position.copy(sun).multiplyScalar(46);lightCam.lookAt(0,0,0);lightCam.updateMatrixWorld();
+   lightMatrix.multiplyMatrices(lightCam.projectionMatrix,lightCam.matrixWorldInverse);
+   scene.overrideMaterial=depth;
+   const hidden=scene.children.filter(m=>m.userData.noShadow&&m.visible);
+   for(const m of hidden)m.visible=false;
+   try{Ve.setRenderTarget(shadow);Ve.clear();Ve.render(scene,lightCam);dirty=false;}
+   finally{scene.overrideMaterial=null;for(const m of hidden)m.visible=true;}
+ }
+ function render(native){
+  const prev=Ve.getRenderTarget(),auto=Ve.autoClear;
+  try{
+   Ve.autoClear=false;
+   if(dirty)cast();
+   const w=Pi.width,h=Pi.height;
+   surface.setSize(w,h);oe.updateMatrixWorld(true);
+   rays.value.copy(oe.projectionMatrixInverse);eye.value.copy(oe.matrixWorld);
+   shared.clock.value=performance.now()*.0001;
+   Ve.setRenderTarget(surface);Ve.clear();campusPrecipitation(Ve,scene,oe,"park");
+   native?.record(scene,surface.depthTexture,null);
+   Ve.setRenderTarget(null);Ve.clear();Ve.render(post,quad);
+  }finally{Ve.autoClear=auto;Ve.setRenderTarget(prev);}
+ }
+ function withSun(U,fn){
+  const {uSunDir,uDusk,uDawn,uNight}=U;
+  const before=[uSunDir.value,uDusk.value,uDawn.value,uNight.value];
+  try{
+   uSunDir.value=sun;uDusk.value=shared.dusk.value;uDawn.value=shared.dawn.value;uNight.value=shared.night.value;
+   return fn();
+  }finally{[uSunDir.value,uDusk.value,uDawn.value,uNight.value]=before;}
+ }
+ function dispose(){
+  for(const root of [scene,post])for(const m of root.children){
+   if(!disposed.has(m.geometry)){disposed.add(m.geometry);m.geometry.dispose();}
+  }
+  for(const mat of [...paint,skyMat,finalMat,depth])mat.dispose();
+  shadow.dispose();surface.dispose();shared.atlas.value?.dispose();
+ }
+ return {load,render,withSun,floor,dispose,scene,changeTime,get time(){return time}};
+}
