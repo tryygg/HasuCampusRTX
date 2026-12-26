@@ -1,7 +1,7 @@
 import {climate,weatherShader} from "../climate.js";
 // Kanazawa. Local +X is right of bearing 242 degrees, +Z points inland.
 // World-space surfaces, shared campus renderer and DXR depth buffer.
-const common=`
+export const common=`
 precision highp float;
 ${weatherShader}
 uniform vec3 sun;
@@ -43,17 +43,27 @@ vec3 sky(vec3 d){
 `;
 const vertex=`
 in vec4 parkTone;
+#if CATEGORY==0
+uniform vec4 wxWind,wxLand;
+#endif
 out vec3 wp,nrm;
 out vec4 color;
 void main(){
  vec4 p=modelMatrix*vec4(position,1.);
+ #if CATEGORY==0
+ if(parkTone.a==20.||parkTone.a==21.){
+   float phase=dot(p.xz,vec2(1.41,.71))-wxLand.w*2.07;
+   float bend=.45+.42*sin(phase)+.21*sin(phase*2.45+p.z);
+   p.xz+=wxWind.xy*max(0.,p.y-.009)*.37*bend;
+ }
+ #endif
  wp=p.xyz;nrm=mat3(modelMatrix)*normal;color=parkTone;
  gl_Position=projectionMatrix*viewMatrix*p;
 }`;
 const fragment=common+`
 in vec3 wp,nrm;
 in vec4 color;
-uniform sampler2D relief,atlas;
+uniform sampler2D relief,atlas,canopy;
 uniform mat4 lightMatrix;
 out vec4 o;
 float shadow(vec3 p){
@@ -65,8 +75,29 @@ float shadow(vec3 p){
   v=mat2(-.737369,.67549,-.67549,-.737369)*v;
   a+=step(st.z-.00052,textureLod(relief,st.xy+v*sqrt(float(i)+.5)*.000207,0.).x);
  }
- return a/12.;
+ float leaves=0.;
+ for(int i=0;i<5;i++){
+  v=mat2(-.737369,.67549,-.67549,-.737369)*v;
+  leaves+=step(st.z-.00078,textureLod(canopy,st.xy+v*sqrt(float(i)+.41)*.00069,0.).r);
+ }
+ float direct=mix(.314+.113*dusk,1.,leaves*.20);
+ return (a/12.)*direct;
 }
+#if CATEGORY==0 || CATEGORY==2
+// Continuous patches of fresh and dry growth across the mesh boundary.
+// Root and tip shading live on the actual blades.
+vec3 lawn(vec2 p,float tip){
+ float swale=noise(p*.425+vec2(8.7,2.4))*.51+noise(p*1.41)*.29+noise(p*4.71)*.20;
+ float dry=smoothstep(.36,.804,swale+noise(p*13.)*.084);
+ float blade=noise(p*vec2(162.,81.)+sin(p.yx*17.));
+ vec3 root=mix(vec3(.204,.412,.194),vec3(.524,.582,.258),dry);
+ vec3 grass=mix(root,vec3(.726,.707,.358),dry*dry*.68);
+ grass*=.85+.205*blade+.124*noise(p*22.1);
+ grass*=.948+.236*tip;
+ grass=mix(grass,vec3(dot(grass,vec3(.33,.54,.13))),.127+.13*wxSeason.y);
+ return grass;
+}
+#endif
 vec3 atmospheric(vec3 col,vec3 d,float r){
  float density=.000133+.000041*dawn+.000023*dusk;
  float s=max(0.,dot(sun,d));
@@ -113,9 +144,9 @@ void main(){
    light=.61*max(dot(n,sun),0.)+.15;occ=1.;
  }else{
    float m=dot(color.rgb,vec3(.31,.57,.12));
-   albedo=mix(vec3(.223,.426,.163),vec3(.642,.78,.248),sat(m*1.47));
-   albedo*=.84+.24*noise(uv*12.)+.11*noise(uv);
-   albedo=mix(albedo,albedo*vec3(1.28,1.02,.85),dusk);
+   float tip=(k==20||k==21)?sat((wp.y+.005)*17.):.0;
+   albedo=lawn(wp.xz,tip)*(.869+.362*m);
+   if(k==19)albedo*=vec3(.75,.81,.79);
    n=normalize(mix(n,vec3(0,1,0),.74));light=max(0.,dot(n,sun));
  }
  if(night>.0)for(int i=0;i<3;i++){
@@ -149,7 +180,11 @@ void main(){
  float forest=noise(wp.xz*.032)*.28+noise(wp.xz*.008)*.36+noise(wp.xz*.106)*.36;
  vec3 woods=mix(vec3(.121,.265,.217),vec3(.445,.579,.237),forest);
  albedo=mix(woods,vec3(.583,.564,.493),smoothstep(.04,.77,mask.b));
- if(dist<95.){albedo=mix(vec3(.31,.506,.179)*(.82+.24*noise(wp.xz*1.35)+.13*noise(wp.xz*12.)),albedo,smoothstep(18.,78.,dist));occ=shadow(wp);}
+ if(dist<95.){
+   float nearPark=1.-smoothstep(13.,33.,length(wp.xz));
+   albedo=mix(vec3(.26,.433,.194)*(.82+.24*noise(wp.xz*1.35)+.13*noise(wp.xz*12.)),albedo,smoothstep(18.,78.,dist));
+   albedo=mix(albedo,lawn(wp.xz,.02),nearPark);occ=shadow(wp);
+ }
  float water=smoothstep(.24,.6,mask.r);
  float road=smoothstep(.14,.42,mask.g);
  albedo=mix(albedo,vec3(.18,.455,.54),water);
@@ -180,7 +215,7 @@ void main(){
  float diff=mix(sqrt(light),smoothstep(-.045,.45,light),.37);
  vec3 tint=shade*(.74+.245*max(n.y,0.))+key*occ*diff;
  #if CATEGORY==0
- if(int(color.w+.5)>=16&&int(color.w+.5)<30)tint+=dusk*vec3(.42,.284,.076)*occ;
+ if(int(color.w+.5)>=16&&int(color.w+.5)<30)tint+=dusk*vec3(.442,.305,.107)*occ;
  #endif
  tint=mix(tint,vec3(.117,.167,.241)*(.75+.37*max(0.,n.y)+diff*.63),night);
  vec3 col=albedo*tint+emit;
@@ -210,15 +245,16 @@ void main(){
 
 const mix=(a,b,t)=>a+(b-a)*t;
 const clamp=(a,b,c)=>Math.min(c,Math.max(b,a));
-export function createPark({campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,bn,un,hn,qt:Geometry,Jt:Attribute,zi,De,xs,$i,pe,Vn,No,Ze,Ve,Pi,oe}){
+export function createPark({campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,bn,un,hn,qt:Geometry,Jt:Attribute,zi,De,xs,$i,pe,Vn,No,Ze,Ve,Pi,oe,en,Bn,lightPresets,palettes,lenses}){
  const scene=new $n(),disposed=new Set();
  scene.name="Kanazawa / Utatsuyama";
  // Light pools on the seats and sign are shaded locally, with no campus lamps.
  scene.userData.localLighting=true;
+ const canopy=new un(1536,1536,{depthTexture:new xs(1536,1536,$i)});
  const shadow=new un(3072,3072,{depthTexture:new xs(3072,3072,$i)});
  const surface=new un(2,2,{type:Vn,depthTexture:new xs(2,2,$i),minFilter:pe,magFilter:pe});
  const sun=new X(),lightCam=new zi(-18,18,14,-14,.1,95),lightMatrix=new Nt();
- const shared={...climate.uniforms,sun:se(sun),dusk:se(1),night:se(0),dawn:se(0),clock:se(0),atlas:se(null),relief:se(shadow.depthTexture),lightMatrix:se(lightMatrix)};
+ const shared={...climate.uniforms,sun:se(sun),dusk:se(1),night:se(0),dawn:se(0),clock:se(0),atlas:se(null),canopy:se(canopy.depthTexture),relief:se(shadow.depthTexture),lightMatrix:se(lightMatrix)};
  const depth=new De({glslVersion:No,side:Ze,vertexShader:'void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:'out vec4 o;void main(){o=vec4(1.);}'});
  const paint=[0,1,2,3].map(i=>{
   const m=new De({glslVersion:No,side:Ze,defines:{CATEGORY:i},vertexShader:vertex,fragmentShader:fragment,uniforms:shared});
@@ -235,9 +271,52 @@ export function createPark({campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,bn,un,h
  `,{...shared,rays,eye});
  const skyMesh=new Mesh(new bn(2,2),skyMat);skyMesh.renderOrder=-1000;skyMesh.frustumCulled=false;skyMesh.userData.noShadow=true;scene.add(skyMesh);
  const post=new $n(),quad=new Uo();
+ const solar=se(new X()),lens=se(new X()),veilTint=se(new X()),glow=se(new X());
  const finalMat=Ar(`
   uniform sampler2D beauty;
+  uniform highp sampler2D viewDepth;
   uniform float dusk,night;
+  uniform vec3 solar,lens,veilTint,glowInk;
+  uniform vec4 wxAir;
+  float openSky(vec2 uv){
+    return smoothstep(.9956,.9989,textureLod(viewDepth,uv,0.).x);
+  }
+  // Campus solar shafts in the local display-space pass. A disc-shaped
+  // depth test also gates the veil as a bough passes across the solar disc.
+  vec3 throughBranches(vec3 c,vec2 pixel){
+    if(solar.z<=.0||night>.5||wxAir.x>.998)return c;
+    vec2 delta=solar.xy-st;
+    vec2 scale=vec2(pixel.y/pixel.x,1.);
+    float d=length(delta*scale);
+    float edge=1.-smoothstep(.92,1.,2.*max(abs(solar.x-.5),abs(solar.y-.5)));
+    if(edge<.0001||d>.96)return c;
+    vec2 r=vec2(.0044,0.);
+    float seen=0.;
+    for(int j=0;j<16;j++){
+      r=mat2(-.737369,.67549,-.67549,-.737369)*r;
+      seen+=openSky(solar.xy+r*sqrt(float(j)+.36)/scale);
+    }
+    seen*=.0625;
+    seen*=edge*max(0.,1.-wxAir.x)*(1.-smoothstep(.61,.96,d));
+    if(seen<.002)return c;
+    float fade=exp(-d*3.3)*seen;
+    float az=atan(abs(delta.x)*lens.z);
+    float v=lens.x*exp(-pow(az/.66,1.35))*seen*mix(.54,1.42,smoothstep(.22,.95,st.y));
+    c*=1.+v*veilTint*mix(.61,.516,dusk)*(1.-.8*smoothstep(.60,.961,c.r));
+    c+=glowInk*(.069*fade+.035*seen*exp(-d*9.));
+    if(lens.y>0.&&d<.82){
+      vec3 lightSum=vec3(0.);
+      float jitter=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+      for(int j=0;j<20;j++){
+        float f=(float(j)+jitter)*.05;
+        vec2 p=st+delta*(.32+.666*f);
+        float w=1.-smoothstep(.034,.162,length((solar.xy-p)*scale));
+        lightSum+=clamp(textureLod(beauty,p,0.).rgb-.785,0.,.93)*w;
+      }
+      c+=lightSum*(.075*lens.y*seen)*(1.-smoothstep(.04,.74,d))*veilTint;
+    }
+    return c;
+  }
   void main(){
     vec2 pixel=1./vec2(textureSize(beauty,0));
     vec3 c=texture(beauty,st).rgb;
@@ -250,13 +329,15 @@ export function createPark({campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,bn,un,h
       soft+=textureLod(beauty,st+p*.68,0.).rgb;
     }
     c=mix(c,soft*.125,.43)+glow*(.026+.016*night);
+    c=throughBranches(c,pixel);
     c*=1.015-.122*dot(st-.5,st-.5);
     c=mix(c,vec3(1.)-.154*exp(-(c-.846)*5.8),smoothstep(.81,.97,c));
     o=vec4(c,1.);
   }
- `,{beauty:se(surface.texture),dusk:shared.dusk,night:shared.night});
+ `,{beauty:se(surface.texture),dusk:shared.dusk,night:shared.night,viewDepth:se(surface.depthTexture),
+    solar,lens,veilTint,glowInk:glow,wxAir:shared.wxAir});
  const screen=new Mesh(new bn(2,2),finalMat);screen.frustumCulled=false;post.add(screen);
- let curb,time="dusk",dirty=true;
+ let curb,time="dusk",dirty=true,grove,loss=-1;
    // Curb centreline sampled from the sill of the Blender railing at 12.5 cm.
   function edge(u){
     const a=Math.max(0,Math.min(curb.length-1,(u+10.5)*8));
@@ -310,13 +391,6 @@ export function createPark({campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,bn,un,h
       if(id===30){
         // Blender only modelled the western boughs. Continue them about the actual trunk.
         const [px,pz]=[21.79,-9.03];
-        // A lower pine on the right of the rail frames the city from the path.
-        // It stands close enough to stay behind the viewer at the overlook.
-        const nearPine=mesh.clone();
-        nearPine.name="Lookout pine";
-        nearPine.scale.setScalar(.62);
-        nearPine.position.set(7.85-.62*px,.15,-1.05-.62*pz);
-        scene.add(nearPine);
         for(const a of [2.16,-2.07]){
           const crown=mesh.clone(),c=Math.cos(a),s=Math.sin(a);
           crown.name=mesh.name+(a>0?'-east':'-north');
@@ -397,39 +471,65 @@ export function createPark({campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,bn,un,h
    if(offset!==bytes.byteLength)throw Error("Invalid region mesh");
  }
  async function load(){
-  await Promise.all(["lookout.bin","district.bin","terrain.bin","land.bin"].map(async name=>{
+  const {makeGrove}=await import("./grove.js");
+  grove=makeGrove({scene,shared,common,Mesh,Geometry,Attribute,De,No,Ze,en,Bn,se,X,lightPresets,palettes});
+  await Promise.all([grove.load(read),...["lookout.bin","district.bin","terrain.bin","land.bin"].map(async name=>{
     const buffer=await read(name);
     if(name!=="land.bin")return unpack(buffer);
     if(buffer.byteLength!==4096*4096*4)throw Error("Missing land cover");
     const map=new hn(new Uint8Array(buffer),4096,4096);
     map.minFilter=map.magFilter=pe;map.needsUpdate=true;
     shared.atlas.value=map;
-  }));
+  })]);
+  grove.replant(scene.children.filter(m=>m.material===paint[3]).map(m=>m.geometry));
   changeTime("dusk");
  }
  function changeTime(name){
   time=name;const vector={morning:[-.52,.235,.828],day:[-.635,.693,-.36],dusk:[.424,.084,-.901],night:[.31,.39,-.865]}[name];
-  sun.set(...vector).normalize();
+  sun.set(...vector).normalize();grove.changeTime(name);
+  const style=lenses[name],walk=style.walk??style;
+  lens.value.set(walk.veil,walk.shaft,1);
+  veilTint.value.set(...style.tint);glow.value.copy(lightPresets[name].glow);
   shared.dawn.value=+(name==="morning");shared.night.value=+(name==="night");shared.dusk.value=+(name==="dusk");
   dirty=true;
  }
- function cast(){
+ let leafStamp=-1;
+ function cast(plants){
    lightCam.position.copy(sun).multiplyScalar(46);lightCam.lookAt(0,0,0);lightCam.updateMatrixWorld();
    lightMatrix.multiplyMatrices(lightCam.projectionMatrix,lightCam.matrixWorldInverse);
-   scene.overrideMaterial=depth;
-   const hidden=scene.children.filter(m=>m.userData.noShadow&&m.visible);
-   for(const m of hidden)m.visible=false;
-   try{Ve.setRenderTarget(shadow);Ve.clear();Ve.render(scene,lightCam);dirty=false;}
-   finally{scene.overrideMaterial=null;for(const m of hidden)m.visible=true;}
+   // Foliage must project its cutout, not its supporting triangles.
+   const saved=[];
+   try{
+    for(const m of scene.children){
+     if(!m.visible)continue;
+     saved.push([m,m.material]);
+     if(plants?!m.userData.plantShadow:m.userData.noShadow)m.visible=false;
+     else m.material=m.material.userData.depth??depth;
+    }
+    Ve.setRenderTarget(plants?canopy:shadow);Ve.clear();Ve.render(scene,lightCam);
+   }finally{
+    for(const [m,original] of saved){m.material=original;m.visible=true;}
+   }
  }
  function render(native){
   const prev=Ve.getRenderTarget(),auto=Ve.autoClear;
   try{
    Ve.autoClear=false;
-   if(dirty)cast();
+   const level=Math.round(shared.wxLand.value[2]*16);
+   const t=shared.wxLand.value[3];
+   if(dirty)cast(false);
+   if(dirty||level!==loss||(time!=="night"&&Math.abs(t-leafStamp)>.099)){
+     cast(true);leafStamp=t;loss=level;
+   }
+   dirty=false;
    const w=Pi.width,h=Pi.height;
    surface.setSize(w,h);oe.updateMatrixWorld(true);
    rays.value.copy(oe.projectionMatrixInverse);eye.value.copy(oe.matrixWorld);
+   const v=solar.value.copy(sun).transformDirection(oe.matrixWorldInverse);
+   const p=oe.projectionMatrix.elements;
+   lens.value.z=2/p[0];
+   if(v.z<-.001)v.set(.5-.5*v.x*p[0]/v.z,.5-.5*v.y*p[5]/v.z,1.);
+   else v.z=0.;
    shared.clock.value=performance.now()*.0001;
    Ve.setRenderTarget(surface);Ve.clear();campusPrecipitation(Ve,scene,oe,"park");
    native?.record(scene,surface.depthTexture,null);
@@ -449,7 +549,8 @@ export function createPark({campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,bn,un,h
    if(!disposed.has(m.geometry)){disposed.add(m.geometry);m.geometry.dispose();}
   }
   for(const mat of [...paint,skyMat,finalMat,depth])mat.dispose();
-  shadow.dispose();surface.dispose();shared.atlas.value?.dispose();
+  grove?.dispose();
+  canopy.dispose();shadow.dispose();surface.dispose();shared.atlas.value?.dispose();
  }
  return {load,render,withSun,floor,dispose,scene,changeTime,get time(){return time}};
 }

@@ -1,3 +1,4 @@
+import {outdoorUniforms,outdoorShader} from "./outdoors.js";
 // Shared between the campus, open-air stage and Kanazawa. No network or location services.
 const clamp=(v,lo=0,hi=1)=>Math.max(lo,Math.min(hi,v));
 const mix=(x,y,a)=>x+(y-x)*a;
@@ -24,7 +25,7 @@ const climateData={
 };
 const uni=x=>({value:x}),vec=()=>new Float32Array(4);
 const greenery=vec(),air=vec(),ground=vec();
-const uniforms={wxSeason:uni(greenery),wxAir:uni(air),wxLand:uni(ground)};
+const uniforms={...outdoorUniforms,wxSeason:uni(greenery),wxAir:uni(air),wxLand:uni(ground)};
 let elapsed=0,age=0,period=0,loss=null,repaint=()=>{},updateUI=()=>{},last=0,viewState=()=>({});
 const nowSeason=()=>seasons.indexOf(prefs.season);
 const actual=()=>prefs.sky==="auto"?patterns[nowSeason()][Math.floor(period/110)%6]:prefs.sky;
@@ -202,6 +203,7 @@ function makePanel(language){
 
 // Colour operations are performed before the outdoor renderers' tone mapping.
 export const weatherShader=`
+${outdoorShader}
 uniform vec4 wxSeason,wxAir,wxLand;
 float wxRandom(vec2 p){
  vec3 q=fract(p.xyx*vec3(.1031,.11369,.13787));
@@ -284,7 +286,10 @@ vec3 wxGround(vec3 c,vec3 p,vec3 n,float night,float dusk){
   vec3 shade=mix(vec3(.486,.614,.786),vec3(.907,.945,1.),smoothstep(.04,.68,lum));
   shade=mix(shade,shade*vec3(1.06,.93,.93),dusk);
   shade=mix(shade,vec3(.143,.191,.294)+lum*.69,night);
-  c=mix(c,shade*(.862+.158*r)+c*.064,mask*.946);
+  float boot=wxPrint(p);
+  vec3 snowTone=shade*(.862+.158*r)+c*.064;
+  snowTone*=1.-boot*vec3(.436,.357,.253);
+  c=mix(c,snowTone,mask*.946);
  }
  return c;
 }
@@ -438,9 +443,9 @@ function connect({Camera,Geometry,Attr,Mesh,Material,Target,Depth,Type,GLSL,Doub
    flakes=new Mesh(geo,mat);flakes.name="Weather";flakes.userData.noShadow=true;
    flakes.frustumCulled=false;flakes.renderOrder=901;
    cam=new Camera(-32,32,32,-32,.1,320);cam.up.set(0,0,-1);
-   mask=new Material({glslVersion:GLSL,side:Double,colorWrite:false,
+   mask=new Material({glslVersion:GLSL,side:Double,colorWrite:true,
       vertexShader:"void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
-      fragmentShader:"out vec4 o;void main(){o=vec4(1.);}"});
+      fragmentShader:"out vec4 o;void main(){float d=floor(gl_FragCoord.z*65535.+.5);o=vec4(floor(d/256.),mod(d,256.),0.,255.)/255.;}"});
  }
  function record(r,world,x,z,stage){
    ox=Math.round(x/8)*8;oz=Math.round(z/8)*8;anchor.value.set([ox,oz]);
@@ -449,6 +454,7 @@ function connect({Camera,Geometry,Attr,Mesh,Material,Target,Depth,Type,GLSL,Doub
    world.traverseVisible(a=>{
     if(!a.isMesh&&!a.isPoints&&!a.isLine)return;
     const mat=a.material;
+    if(a.userData.rainRoof)return;
     if(!a.isMesh||a.isSkinnedMesh||a.isInstancedMesh||a.geometry.isInstancedBufferGeometry||a.userData.noShadow||
        !mat?.userData?.depth||mat.transparent||!mat.depthWrite||mat.alphaToCoverage||a.geometry.attributes.skinIndex||
        /^utatsu-3[012]-/.test(a.name)||a.name==="Lookout pine")skip.push(a);
@@ -457,19 +463,20 @@ function connect({Camera,Geometry,Attr,Mesh,Material,Target,Depth,Type,GLSL,Doub
     for(const obj of skip)obj.visible=false;
     world.overrideMaterial=mask;world.background=null;
     r.setRenderTarget(buffer);r.clear();r.render(world,cam);
-    area=world.uuid;key=stage;
+    area=world.uuid;key=stage;climate.effects?.record(r,buffer,ox,oz,world);
    }finally{
     r.setRenderTarget(prev);world.background=bg;world.overrideMaterial=m;
     for(const obj of skip)obj.visible=true;
    }
  }
  function render(r,world,eye,stage){
-   const active=air[2]+air[3]>.002||greenery[2]+greenery[0]>.002;
-   if(!active)return r.render(world,eye);
+   const active=air[2]+air[3]>.002||ground[0]>.13||greenery[2]+greenery[0]>.002;
+   if(!active)return climate.effects?climate.effects.draw(r,world,eye,null):r.render(world,eye);
    if(!flakes)build();
    const {x,z}=eye.position;
    if(area!==world.uuid||key!==stage||Math.abs(x-ox)>11||Math.abs(z-oz)>11)record(r,world,x,z,stage);
    dark.value=Wt.uNight.value;
+   if(climate.effects)return climate.effects.draw(r,world,eye,flakes);
    world.add(flakes);
    try{r.render(world,eye)}finally{world.remove(flakes)}
  }

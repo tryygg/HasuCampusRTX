@@ -38,12 +38,13 @@ body > #campusMusic,.full #campusMusic,.hide #campusMusic,.pop #campusMusic{disp
 <select aria-label="选择音乐"></select>
 <nav aria-label="播放控制"><button id="prev">上一首</button><button id="play">播放</button><button id="next">下一首</button><button id="mode">随机</button></nav>
 <label><b>音乐</b><input type="range" min="0" max="100"><output></output></label>
+<label><b>环境声</b><input id="natureLevel" type="range" min="0" max="100"><output></output></label>
 <label><b>脚步</b><input id="stepLevel" type="range" min="0" max="100"><output></output></label>
 <label><b>跑步换气</b><input id="airLevel" type="range" min="0" max="100"><output></output></label>
 </section>`;
 document.body.append(dock);
 const q=s=>dock.querySelector(s), sel=q('select'),vol=q('input'),panel=q('section'),note=q('#note');
-for(const [name,start] of [['stepLevel',46],['airLevel',27]]){const slider=q('#'+name);slider.value=localStorage[name]??start;slider.oninput=()=>localStorage[name]=slider.value}
+for(const [name,start] of [['stepLevel',46],['airLevel',27],['natureLevel',44]]){const slider=q('#'+name);slider.value=localStorage[name]??start;slider.oninput=()=>localStorage[name]=slider.value}
 let group;
 songs.forEach((t,i)=>{if(group?.label!==t.group){group=document.createElement('optgroup');group.label=t.group;sel.append(group)} group.append(new Option(t.title,i))});
 let mode=localStorage.campusMode||'随机',bag=[],history=[],enabled=localStorage.campusOn!=='0',ready=false;
