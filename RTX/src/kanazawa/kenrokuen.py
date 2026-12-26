@@ -5,6 +5,7 @@ E/S in survey frame = (22.95,-19.40)+(-.8702,-.4927)*X+(.4927,-.8702)*Z.
 
 from trees import *
 from studio import *
+import stonework
 
 b = World("kenrokuen", "兼六園 · 霞ヶ池", [2.826, 4.377, 0.342, -0.124, 0.561], "day", 425)
 m = b.metadata
@@ -210,9 +211,11 @@ def niji():
             b.box([2.474 * s, 0.267, 0.153], [0.43, 0.574, 1.683], "a09e95", STONE, bevel=0.016)
             for j in [-1, 1]:
                 rock(b, [s * 2.53, 0.069, 1.014 * j], [0.68, 0.447, 0.509], "727467", 1, 0.41)
-            for i in range(7):
-                x = s * (2.53 + 0.318 * (i + 0.5))
-                b.box([x, 0.512, 0.156], [0.314, 0.098, 1.524], C("a49c93") * U(0.88, 1.11), PAVING, bevel=0.006)
+            for _ in range(7):
+                rnd()
+            x = s * (2.53 + .318 * 3.5)
+            b.box([x, .504, .156], [2.226, .096, 1.524], "918777", PAVING, bevel=.005)
+            stonework.field(b, x, .156, 2.226, 1.524, .561, 7, 1, "a49c93")
     m["curves"].append(["arch", 0, 0.15, 2.52, 0.78, 0.561, 0.249])
 
 
@@ -648,14 +651,9 @@ def land():
     a = atan2(e[0], e[2])
     with b.at((a0 + z0) * 0.5, a):
         b.box([0, -0.133, 0], [1.934, 0.294, L + 0.41], "958d7c", GRANITE, bevel=0.019)
-        for i in range(18):
-            b.box(
-                [0, -0.005, (i - 8.5) * L / 18],
-                [1.891, 0.039, L / 18 - 0.005],
-                C("b5ab98") * U(0.9, 1.03),
-                PAVING,
-                bevel=0.005,
-            )
+        for _ in range(18):
+            rnd()
+        stonework.field(b, 0, 0, 1.891, L, .0165, 1, 18, "afa796")
         for s in [-1, 1]:
             x = s * 0.941
             for v in np.linspace(-L * 0.5, L * 0.5, 7):

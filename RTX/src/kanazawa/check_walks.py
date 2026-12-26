@@ -128,7 +128,21 @@ def check(file):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("python check_walks.py <path to assets/kanazawa>")
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Check mesh streams and original walking routes")
+    parser.add_argument("root", type=Path, help="path to assets/kanazawa")
+    parser.add_argument("--all", action="store_true", help="include streams built with journey.py")
+    args = parser.parse_args()
     for name in routes:
-        check(Path(sys.argv[1]) / (name + ".bin"))
+        check(args.root / (name + ".bin"))
+    if args.all:
+        from journey import SCENES
+
+        triangles = 0
+        for name in SCENES:
+            meta = inspect(args.root / (name + ".bin"))
+            count = sum(c[2] for c in meta["chunks"]) // 3
+            triangles += count
+            print(f"{name}   {count:,} triangles   {len(meta['views'])} poses   {len(meta['lights'])} lights")
+        print(f"Geometry OK   {len(SCENES)} additional scenes   {triangles:,} triangles")

@@ -3,6 +3,7 @@ toward the river is +Z. The marker for the steps is placed inside the lane
 seen in the Kanazawa walk, not on the main riverside pavement."""
 
 from studio import *
+import stonework
 from trees import *
 from craft import *
 from urban import *
@@ -514,22 +515,10 @@ def streets():
         lattice(b, [x, 1.064, -21.233], 2.157, 2.139, "593a28", 0.081, 0.046, 0.041, 2)
         flowerpot(b, [x - 0.163, 0.062, -20.911], 0.234, 1.428)
     # Interlocking pavers and drainage covers.
-    for z0, row in [(-11.19, 1), (-10.641, 2), (-10.092, 3)]:
-        for i in range(0, 97):
-            b.box(
-                [-102.063 + 0.98 * i + 0.14 * (row % 2), -0.023, z0],
-                [0.974, 0.057, 0.541],
-                C("8c8375") * U(0.87, 1.119),
-                BASALT,
-            )
-    for j in range(24):
-        for i in range(3):
-            b.box(
-                [-50.943 + (i - 1) * 0.492, -0.014, 1.653 - (j + 0.5) * 0.488],
-                [0.487, 0.055, 0.482],
-                C("8e867a") * U(0.938, 1.133),
-                BASALT,
-            )
+    for _ in range(3 * 97 + 24 * 3):
+        rnd()
+    stonework.field(b, -102.063 + .98 * 48 + .07, -10.641, .98 * 97, .549 * 3, .0055, 97, 3, "8c8375", True)
+    stonework.field(b, -50.943, 1.653 - 12 * .488, .492 * 3, .488 * 24, .0135, 3, 24, "928a7e")
     for x in np.arange(-99, -19.0, 7.475):
         grate(x, -10.946, 0.415, 0.462)
     for j in range(13):
@@ -913,17 +902,11 @@ def river():
     b.walk(rect(-105.39, 2.264, -102.26, 5.282), 0.023)
     b.walk(rect(-52.011, 1.357, -49.917, 3.215), 0.025)
     b.walk(rect(-19.123, 1.341, -17.936, 3.751), 0.021)
-    for j in range(5):
-        for i in range(281):
-            x = -104.31 + i * 0.595 + (j % 2) * 0.295
-            half = (bank(x) - edge(x) - 0.18) / 10
-            z = edge(x) + 0.025 + half * (j * 2 + 1)
-            b.box(
-                [x, -0.037, z],
-                [0.591, 0.089, half * 2 - 0.008],
-                C(choose(["bd9d82", "b29578", "b99b7e", "b1917a", "bf9e83"])) * U(0.928, 1.076),
-                PAVING,
-            )
+    for _ in range(5 * 281):
+        choose(range(5))
+        rnd()
+    stonework.course(b, -104.6075 + np.arange(282) * .595,
+                     lambda x: edge(x) + .025, lambda x: bank(x) - .155, 5, .0075, "b5977e")
     for x in np.arange(-99.496, 44.113, 8.833):
         grate(x, edge(x) + 0.715, 0.561, 0.429)
         rain_gutter(V(x - 4.42, 0.019, edge(x - 4.42) + 0.603), V(x + 4.42, 0.019, edge(x + 4.42) + 0.603))

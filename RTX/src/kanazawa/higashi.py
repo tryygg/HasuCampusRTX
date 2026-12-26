@@ -4,6 +4,7 @@ south of (36.57258,136.66667). Shop interiors and the unseen courtyards are inte
 """
 
 from studio import *
+import stonework
 from trees import *
 from craft import *
 from urban import *
@@ -733,16 +734,17 @@ def surface(area, w=0.601, left=-3.1, drain=True, street=False):
                 c = choose(["a59a8b", "ad9d8a", "b8a892", "b5a697", "b4a18e"])
             xx = min(x + max(0.042, size), x2)
             p = rect(x + 0.003, z + 0.003, xx - 0.003, y - 0.003)
-            if area.contains(p):
-                b.box(
-                    [0.5 * (x + xx), -0.036, 0.5 * (z + y)],
-                    [xx - x - 0.006, 0.07 + U(0.001, 0.003), y - z - 0.006],
-                    C(c, U(0.957, 1.046)),
-                    YAMATO,
-                    bevel=0.0043,
-                )
-            elif area.intersects(p):
-                b.slab(area.intersection(p), -0.069, 0.0, c, YAMATO)
+            contained = area.contains(p)
+            # Keep the random stream used by the rest of the street unchanged.
+            if contained:
+                rnd()
+                rnd()
+            slab = rect(x, z, x2 if x2-xx < .016 else xx, z2 if z2-y < .008 else y)
+            if area.intersects(slab):
+                colour = C(c)
+                if not street or x1 + .444 <= x <= x2 - .682:
+                    colour = .45 * colour + .55 * C("b5a391")
+                stonework.dressed(b, slab if area.contains(slab) else area.intersection(slab), slab.bounds, 0., colour)
             x = xx
 
 

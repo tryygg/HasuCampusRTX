@@ -1,3 +1,4 @@
+import {makeLightRig} from "./lighting.js";
 import {climate,weatherShader} from "../climate.js";
 // Kanazawa. Local +X is right of bearing 242 degrees, +Z points inland.
 // World-space surfaces, shared campus renderer and DXR depth buffer.
@@ -98,17 +99,61 @@ vec3 lawn(vec2 p,float tip){
  return grass;
 }
 #endif
+// Utatsu overlooks the low Kanazawa basin. Altitude, position, clear radius
+// and extinction are in local metres. Only integrate mist up to the surface.
+float mistVolume(vec3 v){
+ vec2 z=vec2(37.2,17.9)*floor(v.y);
+ float f=fract(v.y);
+ return mix(noise(v.xz+z),noise(v.xz+z+vec2(37.2,17.9)),f*f*(3.-2.*f));
+}
 vec3 atmospheric(vec3 col,vec3 d,float r){
- float density=.000133+.000041*dawn+.000023*dusk;
- float s=max(0.,dot(sun,d));
- float low=1.-smoothstep(-70.,80.,wp.y);
- float f=1.-exp(-r*density*(1.+.44*low));
- vec3 haze=mix(vec3(.526,.705,.805),vec3(.774,.637,.641),dusk);
- haze=mix(haze,vec3(.087,.103,.174),night);
- vec3 distant=mix(haze,horizon(d),smoothstep(1900.,24200.,r));
- vec3 air=mix(col,distant,f*(1.-.34*night));
- air+=pow(s,9.)*(1.-exp(-r*.00057))*dusk*vec3(.279,.185,.098);
- return air;
+ // Salt spray and early morning inversion settle in the low part of town.
+ // Leave the rail, lookout, maple crowns and first slope out of the veil.
+ float cover=clamp(wxAir.x,0.,1.);
+ float wet=clamp(1.17*wxAir.y+.46*wxAir.z+.51*wxAir.w,0.,1.);
+ float start=mix(105.-36.*dawn+19.*night,32.,wet);
+ if(r<=start)return col;
+ float span=r-start;
+ float sampled=min(span,5350.);
+ float taper=mix(245.,116.,wet);
+ vec3 wind=vec3(wxWind.x,0.,wxWind.y)*wxLand.w*.57;
+ float path=0.,level=0.;
+ // Stratified front-to-back steps, packed towards the viewer. Sample the
+ // same world volume on silhouettes, roofs and terrain even when panning.
+ for(int i=0;i<8;i++){
+   float a=float(i)*.125;
+   float b=a+.125;
+   float t=.5*(a*a+b*b)*sampled;
+   vec3 p=cameraPosition+d*(start+t);
+   float bed=1.-smoothstep(-122.,88.,p.y);
+   vec3 q=(p+wind)*vec3(.00148,.0074,.00148);
+   float cells=mistVolume(q)+.34*mistVolume(q*2.79+vec3(17.6,8.93,6.331))-.67;
+   float layers=clamp(.298+.88*bed+cells*(.54+.34*dawn+.39*wet),.113,1.69);
+   float stepLength=(b*b-a*a)*sampled*smoothstep(0.,taper,t);
+   path+=stepLength*layers;
+   level+=stepLength;
+ }
+ float farAir=max(0.,span-sampled);
+ level+=farAir;
+ path+=.32*farAir;
+ float mu=clamp(dot(d,sun),-1.,1.);
+ float rayPhase=.75*(1.+mu*mu);
+ float g=.694;
+ float miePhase=(1.-g*g)/pow(max(.01,1.+g*g-2.*g*mu),1.5);
+ float humid=1.+.39*dawn+.15*dusk+.106*wxSeason.y-.41*night;
+ vec3 rayDepth=level*vec3(.000072,.000116,.000206)*(.956-.357*night);
+ float aerosol=(.000332*humid+.000132*cover+.000326*wet)*path;
+ // The rain/snow controller handles short-distance loss separately.
+ vec3 extinction=exp(-rayDepth-aerosol);
+ vec3 scatter=mix(vec3(.602,.76,.847),vec3(.935,.699,.596),dusk);
+ scatter=mix(scatter,vec3(.943,.76,.744),dawn);
+ scatter+=vec3(.057,.101,.156)*(rayPhase-.73);
+ vec3 sunlit=mix(vec3(.92,.958,.988),vec3(1.,.653,.376),dusk+.5*dawn);
+ scatter+=sunlit*min(.39,miePhase*(.023+.015*dusk))*(1.-.8*cover);
+ scatter=mix(scatter,vec3(.107,.143,.237),night);
+ float edge=smoothstep(2600.,11800.,r);
+ scatter=mix(scatter,horizon(d),.92*edge);
+ return col*extinction+scatter*(1.-extinction);
 }
 void main(){
  vec3 ray=wp-cameraPosition;
@@ -239,6 +284,14 @@ void main(){
  col=wxLeaf(col,wp,n.y,night,0.,.23);
  #endif
  col=wxAerial(atmospheric(col,d,dist),wp,night,dusk,mix(.77,.041,smoothstep(15.,370.,dist)));
+ // Avoid a ruler-straight break where the DEM and the sky meet. Use
+ // exactly the same sky radiance as the adjacent pixel (weather included).
+ if(dist>1700.&&abs(d.y)<.057){
+   float veil=clamp(wxAir.y+wxAir.z+.83*wxAir.w,0.,1.);
+   float merge=smoothstep(3210.-1450.*veil,8620.-3510.*veil,dist);
+   merge*=1.-smoothstep(.007,.049,abs(d.y));
+   if(merge>.001)col=mix(col,sky(d),merge);
+ }
  o=vec4(col,1.);
 }
 `;
@@ -255,6 +308,13 @@ export function createPark({campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,bn,un,h
  const surface=new un(2,2,{type:Vn,depthTexture:new xs(2,2,$i),minFilter:pe,magFilter:pe});
  const sun=new X(),lightCam=new zi(-18,18,14,-14,.1,95),lightMatrix=new Nt();
  const shared={...climate.uniforms,sun:se(sun),dusk:se(1),night:se(0),dawn:se(0),clock:se(0),atlas:se(null),canopy:se(canopy.depthTexture),relief:se(shadow.depthTexture),lightMatrix:se(lightMatrix)};
+ // The three warm marker lamps at the benches and panorama plaque also
+ // illuminate nearby receivers in the native ray pass.
+ scene.userData.lightRig=makeLightRig([
+  [-6.59,.34,-2.02,3.3,1.,.492,.104,.69],[-3.45,.34,-1.45,3.3,1.,.492,.104,.69],
+  [-.87,.92,-.48,3.8,1.,.492,.104,.84]
+ ]);
+ scene.userData.lightingUniforms=shared;
  const depth=new De({glslVersion:No,side:Ze,vertexShader:'void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:'out vec4 o;void main(){o=vec4(1.);}'});
  const paint=[0,1,2,3].map(i=>{
   const m=new De({glslVersion:No,side:Ze,defines:{CATEGORY:i},vertexShader:vertex,fragmentShader:fragment,uniforms:shared});

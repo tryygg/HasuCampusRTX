@@ -14,6 +14,15 @@ cbuffer Params:register(b0){
  float4 actor; // world-space center and radius
  float4 lastActor;
  float4 lightColorRadius[16];
+ float4 season; // spring, summer, autumn, winter
+ float4 air;    // cloud cover, mist, rain, falling snow
+ float4 land;   // snow cover, wetness, deciduous loss, animation seconds
+ float4 wind;
+ uint triangles,roomSlot,buildMesh,curtainOffset;
+ uint openOffset,lampCount,localScene,waterTiles;
+ uint stridePixels,outputHDR,directOutput,debugView;
+ float4 viewRect;
+ column_major float4x4 skyToLastClip;
 };
 ByteAddressBuffer src:register(t0);
 RaytracingAccelerationStructure world:register(t1);
@@ -28,7 +37,23 @@ RWTexture2D<float4> normalZ:register(u5);
 float2 size(){return float2(W,H);}
 int2 bound(int2 p){return clamp(p,int2(0,0),int2(W-1,H-1));}
 uint idx(int2 p){p=bound(p);return ((H-1-p.y)*W+p.x)*4;}
-float3 rgb(uint u){return float3(u&255,(u>>8)&255,(u>>16)&255)/255.;}
+// The WebGL beauty pass and packed off-screen pigments are display-referred.
+// Decode once at each input boundary. All transport and DLSS buffers are linear.
+float3 linearize(float3 srgb){
+ srgb=saturate(srgb);
+ return lerp(srgb/12.92,pow((srgb+.055)/1.055,2.4),step(.04045,srgb));
+}
+float3 displayRGB(float3 v){
+ v=max(v,0.);
+ return lerp(12.92*v,1.055*pow(v,1./2.4)-.055,step(.0031308,v));
+}
+float3 hdr10(float3 value){
+ // Rec.709 -> Rec.2020, paper white 203 nits, then SMPTE ST 2084.
+ float3 c=mul(float3x3(.627404,.329283,.043313,.069097,.919540,.011363,.016391,.088013,.895596),value);
+ float3 y=pow(saturate(c*.0203),2610./16384.);
+ return pow((3424./4096.+(2413./128.)*y)/(1.+(2392./128.)*y),2523./32.);
+}
+float3 rgb(uint u){return linearize(float3(u&255,(u>>8)&255,(u>>16)&255)/255.);}
 float3 readColor(int2 p){return rgb(src.Load(idx(p)));}
 float zAt(int2 p){return (src.Load(W*H*4+idx(p))&0xffffff)/16777215.;}
 float3 positionAt(int2 p,float z){
@@ -47,14 +72,17 @@ float3 normalAt(int2 i,float3 p,float3 v){
 }
 float hash(float2 a){return frac(52.9829189*frac(dot(a,float2(.06711056,.00583715))));}
 float3 skyRadiance(float3 dir){
- float3 a=lerp(float3(.64,.81,.965),float3(.35,.57,.91),saturate(dir.y));
- a=lerp(a,float3(.91,.69,.58),mood.y*.82);
- a=lerp(a,float3(.81,.68,.89),mood.x*.6);
- return lerp(a,float3(.10,.15,.30),mood.z);
+ float3 a=lerp(linearize(float3(.64,.81,.965)),linearize(float3(.35,.57,.91)),saturate(dir.y));
+ a=lerp(a,linearize(float3(.91,.69,.58)),mood.y*.82);
+ a=lerp(a,linearize(float3(.81,.68,.89)),mood.x*.6);
+ a*=1.+season.w*float3(.025,.05,.089)-season.z*float3(0.,.023,.058);
+ float3 cloud=linearize(float3(.70,.77,.849))*(1.-.56*air.z-.22*saturate(dir.y));
+ a=lerp(a,cloud,saturate(air.x));
+ return lerp(a,linearize(float3(.10,.15,.30))*(1.-.26*air.x),mood.z);
 }
 // Every ray is tested against the acceleration structure. The hit's screen
 // sample supplies original anime paint where visible, otherwise use its vertex pigment.
-float3 hitLight(uint id,float3 p){
+float3 hitLight(uint id,float3 p,bool sheltered){
  uint mat=verts.Load(id*48+12);
  float3 c=rgb(mat);
  float4 pr=mul(VP,float4(p,1));
@@ -63,7 +91,14 @@ float3 hitLight(uint id,float3 p){
   float3 at=positionAt(pixel);
   if(length(p-at)<max(.22,.022*pr.w))return readColor(pixel);
  }
- return c*lerp(1.,.44,mood.z);
+ // Only off-camera colour needs seasonal approximation. The visible
+ // surface already carries the exact weather response from the game.
+ if(sheltered)return c*lerp(1.,.71,mood.z);
+ float cold=land.x*smoothstep(.15,.93,season.w+air.w);
+ float3 tint=1.+season.z*float3(.04,-.024,-.092)+season.y*float3(-.027,.038,-.017);
+ c=lerp(c*tint*(1.-.18*land.y),float3(.784,.841,.93),.319*cold);
+ c=lerp(c,skyRadiance(normalize(p-eye.xyz)),.24*air.y);
+ return c*lerp(1.,.165,mood.z)*(1.-.27*air.x);
 }
 float trace(float3 p,float3 dir,float radius,out uint id){
  RayDesc ray;
@@ -104,7 +139,7 @@ float2 slope(float2 x,float t,float dist,bool brook,bool lake){
  float2 wind=brook?float2(.976,.218):float2(.393,.920);
  float2 crosswind=float2(wind.y,-wind.x);
  float2 q=float2(dot(x,crosswind),dot(x,wind));
- float time=t*(brook?1.32:lake?1.:.78);
+ float time=t*(brook?1.32:lake?1.:.78)*(1.+.12*air.z);
  float2 bend=rippleField(q*.115+time*float2(-.015,-.033));
  q+=bend*float2(.14,.085);
  float2 a=rippleField(q*float2(.285,.58)-time*float2(.034,.245));
@@ -126,7 +161,7 @@ float3 waterReflection(float3 p,float3 r,float3 fallback,float dist,out float co
  float3 reflected=fallback;
  if(t<134.){
   float3 qHit=origin+r*t;
-  reflected=hitLight(prim,qHit);confidence=1.;
+  reflected=hitLight(prim,qHit,false);confidence=1.;
   float4 clipHit=mul(VP,float4(qHit,1));
   float2 uvHit=screen(clipHit);
   if(clipHit.w<0.||any(uvHit<0.)||any(uvHit>1.))
@@ -179,7 +214,7 @@ float3 waterReflection(float3 p,float3 r,float3 fallback,float dist,out float co
 }
 float3 flowingWater(float3 p,float3 v,float dist,float3 paint,bool brook){
  bool lake=abs(p.y+19.4)<.18;
- float2 wave=slope(p.xz,jitter.w,dist,brook,lake);
+ float2 wave=slope(p.xz,jitter.w,dist,brook,lake)*(.968+.061*wind.z+.15*air.z);
  float3 n=normalize(float3(-wave.x,1.,-wave.y));
  float3 r=reflect(-v,n);r.y=max(.009,r.y);r=normalize(r);
  float fres=pow(1.-saturate(dot(v,n)),3.);
@@ -187,7 +222,7 @@ float3 flowingWater(float3 p,float3 v,float dist,float3 paint,bool brook){
  float confidence;
  float3 image=waterReflection(p,r,sky,dist,confidence);
  float wet=brook?.56:1.;
- float amount=wet*(.24+.55*fres)*lerp(.65,1.,confidence);
+ float amount=wet*(.18+.56*fres)*lerp(.65,1.,confidence)*(1.-.27*air.y);
  float3 direct=mood.z>.5?normalize(float3(.43,.64,.47)):sun.xyz;
  // Soft light on the water between reflections. Keep the existing diffuse
  // exposure for a flat patch and bound deviations at grazing angles.
@@ -197,14 +232,14 @@ float3 flowingWater(float3 p,float3 v,float dist,float3 paint,bool brook){
  float spec=saturate(dot(r,direct));
  float3 tint=lerp(lerp(float3(1.,.98,.89),float3(1.,.68,.39),mood.y),float3(.43,.62,1.),mood.z);
  // No scattered glints. Limit direct sun to a broad, soft response.
- float streak=.075*pow(spec,64.);
+ float streak=.059*pow(spec,64.)*(1.-saturate(air.x));
  c+=tint*wet*streak*lerp(1.,.32,mood.z);
  return lerp(paint,saturate(c),1.-smoothstep(55.,112.,dist));
 }
 [numthreads(8,8,1)]
 void light(uint3 tid:SV_DispatchThreadID){
  int2 i=tid.xy;if(i.x>=W||i.y>=H)return;
- if(all(i==0))packed.Store(OW*OH*4,0);
+ if(!directOutput&&all(i==0))packed.Store(stridePixels*OH*4,0);
  float z=zAt(i);
  float3 p=positionAt(i,z);
  float dist=length(eye.xyz-p);float3 V=normalize(eye.xyz-p);
@@ -214,13 +249,27 @@ void light(uint3 tid:SV_DispatchThreadID){
  if(actor.w>0&&distance(actor.xyz,p)<actor.w){
   oldP+=lastActor.xyz-actor.xyz;dynamic=1;
  }
- float2 prev=screen(mul(prevVP,float4(oldP,1)));
- float2 mv=prev*size()-(float2(i)+.5+jitter.xy);
- velocity[i]=reset?0:clamp(mv,-size(),size());
+ // Sky is at infinity. Project a direction (w=0) through the previous
+ // unjittered VP. Camera translation must never move the stars.
+ float2 samplePixel=float2(i)+.5+jitter.xy;
+ float2 uv=samplePixel/size();
+ bool sky=(z>=1.);
+ float4 prevClip;
+ if(sky){
+  prevClip=mul(skyToLastClip,float4(uv*float2(2,-2)+float2(-1,1),0.,1.));
+ }else prevClip=mul(prevVP,float4(oldP,1.));
+ float2 mv=screen(prevClip)*size()-samplePixel;
+ velocity[i]=(reset||prevClip.w<=.0001)?0:clamp(mv,-size(),size());
  radiance[i]=float4(0,0,0,0);
- normalZ[i]=float4(0,0,0,dist);
+ normalZ[i]=float4(0,0,0,min(64000.,dist));
  uint kind=surfaceAt(i);
- if(!mood.w&&instanceMask&&liquid(kind)&&z<.999998&&dist<112.&&V.y>0.){
+ // Local walks already shade water with a mirrored scene. Retain its colour
+ // and reprojection without smudging reflections with ground AO or snow.
+ if(localScene&&kind==163)return;
+ bool inside=mood.w>.5||(localScene&&kind==201);
+ bool market=localScene&&sun.w==5.;
+ bool dry=inside||(localScene&&(kind==225||kind==235));
+ if(!localScene&&!mood.w&&instanceMask&&liquid(kind)&&z<.999998&&dist<112.&&V.y>0.){
   float3 paint=readColor(i);
   float3 c=flowingWater(p,V,dist,paint,kind==109);
   radiance[i]=float4(c-paint,0.);
@@ -237,7 +286,9 @@ void light(uint3 tid:SV_DispatchThreadID){
  float ao=0;float3 bounce=0;
  float3 albedo=readColor(i);
  float l=luminance(albedo);
- float farFade=1-smoothstep(26.,72.,dist);
+ float wet=dry?0.:land.y*smoothstep(.21,.9,N.y)*(1.-land.x);
+ float snow=dry?0.:land.x*smoothstep(.3,.87,N.y);
+ float farFade=(1.-smoothstep(26.,72.,dist))*exp(dry?0.:-dist*(.013*air.y+.004*air.z));
  const int samples=4;
  [unroll]for(int j=0;j<samples;++j){
   float a=(j+.18+.64*hash(i.yx+12.7))/float(samples);
@@ -246,66 +297,100 @@ void light(uint3 tid:SV_DispatchThreadID){
   if(t<4.7){
    float proximity=1-smoothstep(.05,1.65,t);
    ao+=proximity/float(samples);
-   float3 h=hitLight(id,origin+dir*t);
-   bounce+=h*h*(1-smoothstep(.1,4.7,t))/float(samples);
+   float3 h=hitLight(id,origin+dir*t,dry);
+   bounce+=h*(1-smoothstep(.1,4.7,t))/float(samples);
   }
  }
- float3 diff=-albedo*(.29-.055*mood.w)*ao*float3(1.05,1.,.87);
+ float3 diff=-albedo*(inside?.397:.49)*ao*(1.-.29*snow)*float3(1.05,1.,.87);
  // A single radiance bounce, retaining the original shade boundaries.
- diff+=sqrt(max(albedo,0))*(bounce*.26)*(1-.6*l);
- if(!mood.w && mood.z<.5){
+ diff+=albedo*bounce*.56*(1.-.65*l)*(dry?1.:1.-.25*air.x+.131*snow);
+ if(!dry && mood.z<.5){
   float f=dot(N,sun.xyz);
   if(f>.035){
    uint k;float3 S=normalize(sun.xyz+disk(seed,.019,U,B));
    float hit=trace(origin,S,28.,k);
    float3 warm=lerp(float3(1.,.85,.63),float3(1.,.62,.35),mood.y);
    float nd=smoothstep(.03,.67,f);
-   float3 delta=hit<28.?-albedo*float3(.118,.09,.047):warm*(.08+.044*mood.y)*albedo*(1.-.66*l);
-   diff+=nd*delta;
+   float3 delta=hit<28.?-albedo*float3(.211,.169,.093):warm*(.158+.078*mood.y)*albedo*(1.-.66*l);
+   float clearSky=1.-saturate(.94*air.x+.25*air.y);
+   diff+=nd*delta*clearSky*(1.-.24*snow);
+   if(hit>=28.)diff+=warm*.024*wet*pow(saturate(dot(reflect(-V,N),S)),54.)*clearSky;
   }
  }
- // Finite lamps from the original light atlas. Only add light with line of sight.
- if(mood.z>.5&&!mood.w){
-  float weight=0,second=0;uint sourceIndex=0,secondary=0;
-  [loop]for(uint k=0;k<16;k++){
+ // Select by irradiance at this receiver. The host already culled by view,
+ // solid angle and power. Stop at the actual radius and trace only two rays.
+ float lampMix=localScene?(inside?.763+.311*mood.z:market?.616+.256*mood.z:mood.z+.31*mood.y):
+                            (inside?0.:mood.z+.22*mood.y);
+ if(lampMix>.005&&lampCount){
+  float weight=0,second=0,bestFlux=0,nextFlux=0;
+  uint sourceIndex=0,secondary=0;
+  [loop]for(uint k=0;k<min(lampCount,16u);k++){
    float3 delta=lights[k].xyz-origin;
    float d2=dot(delta,delta);
-   float radius=clamp(lightColorRadius[k].w,2.,10.);
-   float w=lights[k].w*max(0,dot(delta,N))*rsqrt(.1+d2)/(1.+d2*4./(radius*radius));
-   if(w>weight){second=weight;secondary=sourceIndex;weight=w;sourceIndex=k;}
-   else if(w>second){second=w;secondary=k;}
+   float radius=max(lightColorRadius[k].w,.25);
+   float rr=d2/(radius*radius);
+   if(rr>=1.)continue;
+   float facing=saturate(dot(delta,N)*rsqrt(.045+d2));
+   float w=lights[k].w*facing*(1.-rr)*(1.-rr)/(1.+4.6*rr);
+   // Rank with photometric luminance, keep chromatic energy for shading.
+   float flux=w*luminance(lightColorRadius[k].rgb);
+   if(flux>bestFlux){
+    nextFlux=bestFlux;second=weight;secondary=sourceIndex;
+    bestFlux=flux;weight=w;sourceIndex=k;
+   }else if(flux>nextFlux){nextFlux=flux;second=w;secondary=k;}
   }
   [unroll]for(int lobe=0;lobe<2;lobe++){
    uint li=lobe?secondary:sourceIndex;
    float3 L=lights[li].xyz-origin;
    float len=length(L),strength=lobe?second:weight;uint k;
    if(strength>.005&&len>.15){
-    float t=trace(origin,normalize(L+disk(seed+lobe*2.4,.085,U,B)),len-.06,k);
+    float3 dir=normalize(L+disk(seed+lobe*2.4,min(.078,len*.024),U,B));
+    // A hand modelled fixture surrounds the point light. Stop at its
+    // diffuser rather than intersecting the last few cm of frosted glass.
+    // A close receiver never skips more than a third of the segment.
+    float shell=localScene?clamp(.046*lightColorRadius[li].w,.065,.38):.063;
+    float reach=len-min(.33*len,shell);
+    float t=trace(origin,dir,reach,k);
     float3 lamp=lightColorRadius[li].rgb;
-    float energy=min(strength*weight/max(.001,weight+second),1.35);
-    diff+=energy*(t>=len-.06?lamp*sqrt(albedo)*.216:-.16*albedo);
+    float energy=lampMix*(strength/(1.+.53*(weight+second)))*exp(dry?0.:-len*(.071*air.y+.022*air.z));
+    // The original local fill is in the supplied image. Add a restrained
+    // line-of-sight correction and wet glint, not a second full lamp.
+    float lobeWet=wet*pow(saturate(dot(reflect(-V,N),dir)),32.);
+    float3 reflected=lamp*(albedo*.41+.015+.052*lobeWet);
+    diff+=energy*(localScene?.72:1.)*(t>=reach?reflected:-.238*albedo);
    }
   }
  }
  // The glass pass is separate from water, which uses the raster material ID.
- if(!mood.w&&dist<55.){
+ if(!inside&&dist<55.){
   uint prim;float t=trace(eye.xyz,-V,dist+.25,prim);
   uint tag=verts.Load(prim*48+12)>>24;
   if(tag==1&&abs(t-dist)<.2){
    float3 R=normalize(reflect(-V,N)+disk(seed,.012,U,B));
    uint k;float hit=trace(origin,R,70.,k);
-   float3 r=hit<70.?hitLight(k,origin+R*hit):skyRadiance(R);
+   float3 r=hit<70.?hitLight(k,origin+R*hit,dry):skyRadiance(R);
    diff+=(r-albedo)*(.16+.31*pow(1.-saturate(dot(V,N)),4.));
   }
  }
- radiance[i]=float4(clamp(diff,-.19,.17)*farFade*(1.-.57*dynamic),ao);
+ radiance[i]=float4(clamp(diff,-min(albedo*.62,.31),.212)*farFade*(1.-.57*dynamic),ao);
 }
 [numthreads(8,8,1)]
 void resolve(uint3 tid:SV_DispatchThreadID){
  int2 i=tid.xy;if(i.x>=W||i.y>=H)return;
+ if(debugView==2){
+  // QA: send unlit linear input through the real FP16 and display pipeline.
+  color[i]=float4(readColor(i),1.);
+  return;
+ }
+ if(debugView==1){
+  // Native test view encodes signed velocity (1/8 px per code value).
+  float2 xy=velocity[i]*8.+128.;
+  color[i]=float4(linearize(float3(xy/255.,depth[i]>=1.?1.:0.)),1.);
+  return;
+ }
  float4 n=normalZ[i];float3 sum=0.;float weight=0.;
  if(n.w<0.){
-  if(((i.x|i.y)&7)==0)packed.InterlockedAdd(OW*OH*4,1);
+  if(!directOutput&&((i.x|i.y)&7)==0)packed.InterlockedAdd(stridePixels*OH*4,1);
   // Suppress isolated bright taps before temporal reconstruction. Use
   // neighbors on the same water layer, never a bright bank or a bridge.
   float3 center=readColor(i)+radiance[i].rgb;
@@ -340,8 +425,8 @@ void resolve(uint3 tid:SV_DispatchThreadID){
  float3 c=readColor(i);
  float3 d=sum/max(weight,.001);
  // Keep ink-black lines, emissive cores and the original palette.
- float keep=smoothstep(.01,.15,luminance(c))*(1.-.83*smoothstep(.78,.99,luminance(c)));
- color[i]=float4(saturate(c+d*keep),1);
+ float keep=smoothstep(.0008,.019,luminance(c))*(1.-.83*smoothstep(.59,.98,luminance(c)));
+ color[i]=float4(clamp(c+d*keep,0.,1.18),1);
 }
 [numthreads(8,8,1)]
 void finish(uint3 tid:SV_DispatchThreadID){
@@ -356,8 +441,15 @@ void finish(uint3 tid:SV_DispatchThreadID){
   float3 avg=(a+b+c1+d)*.25;
   float3 delta=v-avg;
   float gain=(W<OW?.62:.32)*(1.-.75*smoothstep(.12,.36,abs(luminance(delta))));
-  v+=clamp(delta*gain,-.044,.044);
+  float3 limit=min(.057,.007+.105*v);
+  v+=clamp(delta*gain,max(-limit,-.33*v),limit);
  }
- uint3 c=(uint3)round(saturate(v)*255.);
- packed.Store((i.x+i.y*OW)*4,c.x|(c.y<<8)|(c.z<<16)|0xff000000);
+ uint offset=(i.x+i.y*stridePixels)*4;
+ if(outputHDR){
+  uint3 c=(uint3)round(1023.*saturate(hdr10(v)));
+  packed.Store(offset,c.x|(c.y<<10)|(c.z<<20)|0xc0000000);
+ }else{
+  uint3 c=(uint3)round(saturate(displayRGB(v))*255.);
+  packed.Store(offset,c.x|(c.y<<8)|(c.z<<16)|0xff000000);
+ }
 }

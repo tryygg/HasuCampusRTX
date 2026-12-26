@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>见晴台与雪之兼六园 · 漫步莲</title>
+<title>金泽与能登的四季 · 漫步莲</title>
 <style>
 :root{color-scheme:light;--ink:#293e40;--mute:#52696a;--pink:#b43a66;--green:#147460;--line:#e0e7e4;--light:#faeeef;font:16px/1.65 'Microsoft YaHei UI','PingFang SC',sans-serif;scroll-behavior:smooth}
 *{box-sizing:border-box}body{margin:0;background:#fffdf9;color:var(--ink)}
@@ -38,14 +38,48 @@ footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;color:
 footer a{color:var(--green)}@media(max-width:815px){nav div{gap:15px;font-size:13px}.feature{grid-template-columns:1fr}.feature img{max-height:none}.feature p{margin:10px 0;font-size:14px}section{padding:27px 0 32px}#photos{grid-template-columns:1fr 1fr}.title{gap:15px}.pills button{padding:6px 12px;font-size:13px}#chapters{grid-template-columns:1fr 1fr}#chapters button{font-size:12px;padding:6px;}time{font-size:11px;margin-right:5px}#compare span{left:10px;top:9px;font-size:11px}#compare .updated{right:10px}video{border-radius:10px}}
 @media(max-width:535px){nav b{font-size:16px;letter-spacing:0}nav div{gap:11px;font-size:12px}svg{width:23px;margin-right:4px}nav{gap:8px;min-height:54px}.meta{gap:5px;font-size:13px}#photos{gap:14px 9px}figcaption{font-size:12px}#chapters button time{display:block}#chapters{gap:1px}#compare i::before{width:32px;font:700 14px/32px sans-serif}}
 @media(prefers-reduced-motion:reduce){:root{scroll-behavior:auto}}
+#movie{max-height:none;background:#132f31;object-fit:contain}
+#film h1{font-size:clamp(26px,3vw,40px);letter-spacing:.035em}
+#routes{gap:6px}#routes button{font-size:14px;padding:6px 14px}
+#chapters{grid-template-columns:repeat(4,minmax(0,1fr));column-gap:7px}
+#chapters button{font-size:13px;display:flex;align-items:baseline;line-height:1.65}
+#chapters button time{font-variant-numeric:tabular-nums;flex-shrink:0}
+#chapters button[aria-current=true] time{color:var(--pink)}
+#look .title{margin-bottom:14px}
+#sets{display:flex;gap:26px;align-items:baseline;margin-bottom:15px;border-bottom:1px solid var(--line)}
+#sets button{font-size:15px;padding:8px 0;color:var(--mute);border-bottom:2px solid transparent;white-space:nowrap}
+#sets button[aria-pressed=true]{color:var(--pink);border-color:var(--pink);font-weight:650}
+#sets button:hover{color:var(--green)}
+#compare input{touch-action:pan-y}
+#compare img{object-fit:fill}
+#compare span{pointer-events:none}
+#compare[aria-busy=true]{cursor:progress}
+#compare[aria-busy=true] input{cursor:progress}
+#compare-links{display:flex;align-items:center;gap:16px;white-space:nowrap}
+#compare-links a{color:var(--green);text-decoration:underline;text-underline-offset:4px}
+#compare .updated{left:auto}
+#look .meta{gap:9px;margin-bottom:0}
+#compare i::before{line-height:44px;width:44px;font-size:18px}
+#photos img{transition:filter .2s ease-out}
+#photos a:hover img{filter:brightness(1.04)}
+@media(min-width:961px){main,nav,footer{width:min(1216px,92vw,max(925px,calc((100svh - 198px)*1.77778)))}#film{padding-top:25px}#film .title{margin-bottom:18px}}
+@media(max-width:1179px){#chapters{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:850px){#chapters{grid-template-columns:1fr 1fr}.meta{font-size:13px}#film .title{gap:12px}#sets{gap:21px}}
+@media(max-width:600px){#routes{display:grid;width:100%;grid-template-columns:1fr 1fr 1fr}#routes button{padding:7px 3px;font-size:13px}#chapters button{font-size:12px;padding:6px;display:block}#sets{justify-content:space-between;gap:0}#sets button{font-size:13px}#angles{gap:6px}#angles button{font-size:12px;padding:7px 11px}#compare span{font-size:11px;padding:3px 8px}#compare i::before{line-height:32px;width:32px;font-size:14px}#look .title{gap:4px}#film .meta{row-gap:3px;margin:10px 0 12px}}
+@media(max-width:365px){nav div{gap:7px}nav b{font-size:14px}nav{gap:4px}#routes button{font-size:12px}#chapters button{padding:6px 3px}}
+@media(prefers-reduced-motion:no-preference){
+ @keyframes appear{from{opacity:.1;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+ #film h1,#movie,#angles button{animation:appear .26s ease-out both}
+ #routes button,.pills button{transition:background-color .15s,color .15s}
+}
 </style></head>
 <body id="top"><nav>
 <b><svg viewBox="-24 -24 48 48" aria-hidden="true" fill="#ec81a3"><defs><path id="petal" d="M0 1C-12-6-8-22-3-21Q0-15 3-21C8-22 12-6 0 1"/></defs><use href="#petal"/><use href="#petal" transform="rotate(72)"/><use href="#petal" transform="rotate(144)"/><use href="#petal" transform="rotate(216)"/><use href="#petal" transform="rotate(288)"/><circle fill="#fff2b8" r="4.7"/></svg>漫步莲</b>
 <div><a href="#film">影片</a><a href="#scene">兼六园</a><a href="#look">前后对比</a><a href="#gallery">相册</a></div></nav>
 <main>
 <section id="film">
- <div class="title"><h1>四季见晴台，雪落兼六园</h1><div class="pills" id="routes"><button aria-pressed="true">四季短片 · 1分20秒</button><button aria-pressed="false">金泽六景 · 1分30秒</button></div></div>
- <video id="movie" controls preload="auto" playsinline aria-label="漫步莲金泽实机影片" poster="实机相册/卯辰山_见晴台日落.webp" src="四季见晴台_雪落兼六园.mp4"></video>
+ <div class="title"><h1 id="film-title">金泽与能登的四季</h1><div class="pills" id="routes" aria-label="选择影片"><button aria-pressed="true">金泽与能登</button><button aria-pressed="false">四季见晴台</button><button aria-pressed="false">金泽六景</button></div></div>
+ <video id="movie" controls preload="auto" playsinline aria-label="漫步莲金泽实机影片" poster="实机相册/犀川_樱花并木.webp" src="漫步莲_金泽与能登的四季.mp4"></video>
  <div class="meta"><span id="bgm"></span><a id="file" target="_blank">打开视频文件 ↗</a></div>
  <div id="chapters" aria-label="影片章节"></div>
 </section>
@@ -53,40 +87,59 @@ footer a{color:var(--green)}@media(max-width:815px){nav div{gap:15px;font-size:1
  <a href="兼六园_雪枝与小舟_特别取景.webp" target="_blank"><img src="兼六园_雪枝与小舟_特别取景.webp" alt="雪花飘向霞之池，石灯笼旁的小舟靠在松树下" width="2368" height="1536" style="height:auto" loading="lazy"></a>
  <div><h2>雪枝与小舟</h2>
  <p>在霞之池边，隔着一条小舟，望向唐崎松的雪吊。</p>
- <p>短片最后一段借鉴村野沙耶香「蓮ノ空歌留多」的构图。取景时加了三维木舟和覆雪的树枝，也调整了近岸、树位和光雾。打开正式地图时，池畔仍是原来的模样。</p>
+ <p>《四季见晴台》最后一段借鉴村野沙耶香「蓮ノ空歌留多」的构图。取景时加了三维木舟和覆雪的树枝，也调整了近岸、树位和光雾。打开正式地图时，池畔仍是原来的模样。</p>
  <a href="实机相册/兼六园_霞之池.webp" target="_blank">看常规地图里的霞之池 ↗</a></div>
 </section>
 <section id="look">
- <div class="title"><h2>见晴台的变化</h2><p>拖动分界线，在相同机位看林带、草叶和投影。</p></div>
+ <div class="title"><h2>同机位对比</h2><p id="hint"></p></div>
+  <div id="sets" aria-label="对比项目"></div>
  <div id="angles" class="pills"></div>
  <div id="compare">
   <img id="after" alt="植被更新后"><img id="before" alt="植被更新前"><i aria-hidden="true"></i>
-  <span>更新前</span><span class="updated">更新后</span>
+  <span id="before-tag">更新前</span><span class="updated" id="after-tag">更新后</span>
   <input id="slide" type="range" min="0" max="100" value="42" aria-label="更新前画面所占百分比">
  </div>
+ <div class="meta"><span id="note" aria-live="polite">拖动分界线查看画面</span><div id="compare-links"><a id="before-link" target="_blank" rel="noopener">左图原尺寸 ↗</a><a id="after-link" target="_blank" rel="noopener">右图原尺寸 ↗</a></div></div>
 </section>
 <section id="gallery">
- <div class="title"><h2>金泽实机相册</h2><p>点击照片查看 2560 × 1440 大图</p></div>
+ <div class="title"><h2>金泽与能登实机相册</h2><p>点击照片查看大图</p></div>
  <div id="photos"></div>
 </section>
 </main>
 <footer><span>漫步莲　·　金泽散步</span><a href="#top">回到影片 ↑</a></footer>
 <script>
 const $=id=>document.getElementById(id);
-const lists=[{"file":"四季见晴台_雪落兼六园.mp4","cover":"卯辰山_见晴台日落","size":"1920 × 1080","song":"優しさに包まれて","chapters":[[0,"春 · 沿小径走向长椅"],[6.2,"春 · 风过见晴台"],[12.4,"夏 · 树荫下的金泽"],[18.4,"夏 · 雨落林间"],[23.7,"秋 · 红叶"],[29.1,"秋 · 斜阳映山"],[34.6,"见晴台 · 日落"],[42.6,"夏夜 · 万家灯火"],[47.6,"冬 · 见晴台初雪"],[52.8,"兼六园 · 踏雪过虹桥"],[58.4,"唐崎松 · 雪吊"],[63.3,"霞之池 · 雪中倒影"],[67.9,"徽轸灯笼 · 岁暮"],[72.5,"雪枝与小舟 · 特别取景"]]},{"file":"漫步金泽_活动记录配乐版.mp4","cover":"兼六园_雪后暮色","size":"1600 × 900","song":"昼下がりの木漏れ日","chapters":[[0,"金泽站 · 鼓门"],[6.6,"迎宾穹顶"],[9.5,"兼六园 · 虹桥"],[17,"霞之池"],[19.8,"唐崎松雪吊"],[23.8,"近江町市场"],[29.2,"一服横丁 · 关东煮"],[39.8,"主计町 · 浅野川"],[46.3,"暗坂"],[53.3,"东茶屋街 · 二番丁"],[62.6,"和菓子与茶道"],[84.4,"卯辰山 · 见晴台"]]}];
+const lists=[{"file":"漫步莲_金泽与能登的四季.mp4","title":"金泽与能登的四季","cover":"犀川_樱花并木","size":"1920 × 1080","song":"昼下がりの木漏れ日","chapters":[[0,"卯辰山 · 晨光"],[4.2667,"犀川 · 樱花河岸"],[9.0667,"金泽城 · 石川门"],[13.8667,"加贺友禅会馆 · 笔下生花"],[16.2667,"石川县立图书馆 · 连桥"],[21.0667,"大野港 · 涟漪"],[25.8667,"大野机关纪念馆 · 齿轮"],[28.2667,"能登岛水族馆 · 蓝色世界"],[33.0667,"能登岛水族馆 · 海底隧道"],[37.8667,"手取游乐园 · 摩天轮"],[42.6667,"增穗浦 · 长椅尽头"],[45.0667,"增穗浦 · 海上夕阳"],[49.8667,"玉泉院丸庭园 · 枫影"],[54.6667,"九谷烧 · 拉坯"],[57.0667,"茶房柳庵 · 金箔蜜豆"],[59.4667,"尾山神社 · 彩色玻璃"],[64.2667,"犀川大桥 · 入夜微雨"],[69.0667,"金泽站 · 鼓门初雪"],[73.8667,"兼六园 · 雪落徽轸灯笼"],[78.6667,"兼六园 · 暮雪虹桥"],[83.4667,"卯辰山 · 见晴台落日"]]},{"file":"四季见晴台_雪落兼六园.mp4","cover":"卯辰山_见晴台日落","size":"1920 × 1080","song":"優しさに包まれて","chapters":[[0,"春 · 沿小径走向长椅"],[6.2,"春 · 风过见晴台"],[12.4,"夏 · 树荫下的金泽"],[18.4,"夏 · 雨落林间"],[23.7,"秋 · 红叶"],[29.1,"秋 · 斜阳映山"],[34.6,"见晴台 · 日落"],[42.6,"夏夜 · 万家灯火"],[47.6,"冬 · 见晴台初雪"],[52.8,"兼六园 · 踏雪过虹桥"],[58.4,"唐崎松 · 雪吊"],[63.3,"霞之池 · 雪中倒影"],[67.9,"徽轸灯笼 · 岁暮"],[72.5,"雪枝与小舟 · 特别取景"]],"title":"四季见晴台，雪落兼六园"},{"file":"漫步金泽_活动记录配乐版.mp4","cover":"兼六园_雪后暮色","size":"1600 × 900","song":"昼下がりの木漏れ日","chapters":[[0,"金泽站 · 鼓门"],[6.6,"迎宾穹顶"],[9.5,"兼六园 · 虹桥"],[17,"霞之池"],[19.8,"唐崎松雪吊"],[23.8,"近江町市场"],[29.2,"一服横丁 · 关东煮"],[39.8,"主计町 · 浅野川"],[46.3,"暗坂"],[53.3,"东茶屋街 · 二番丁"],[62.6,"和菓子与茶道"],[84.4,"卯辰山 · 见晴台"]],"title":"漫步金泽六景"}];
 const movie=$('movie'),tabs=[...$('routes').children];
 function toggle(box,item,attr='aria-pressed'){
  for(const x of box.children)x.setAttribute(attr,x===item?'true':'false')
 }
-let list=null;
+let list=null,places;
+function updateCaptions(index){
+ if(places)places.mode='disabled';
+ if(index!==0||!('VTTCue' in window))return;
+ if(!places){
+  places=movie.addTextTrack('subtitles','中文地名','zh-Hans');
+  for(let i=0;i<list.chapters.length;i++){
+   const [time,label]=list.chapters[i],end=list.chapters[i+1]?.[0]??90;
+   places.addCue(new VTTCue(time+(i ? .2 : .433),Math.min(end-.233,time+3.1),label));
+  }
+ }
+ places.mode='disabled';
+}
 function selectFilm(i){
  const info=lists[i];if(list===info)return;
  if(list){
    movie.pause();movie.poster='实机相册/'+info.cover+'.webp';movie.src=info.file;movie.load();
  }
  list=info;
+ $('film-title').textContent=info.title;
+ if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+   $('film-title').animate([{opacity:0,transform:'translateY(4px)'},{opacity:1,transform:'none'}],{duration:235});
+ }
+ updateCaptions(i);
  $('file').href=info.file;
- $('bgm').textContent=info.size+'　·　RTX 实机录制　·　活動記録「'+info.song+'」';
+ $('bgm').textContent=info.size+'　·　1分'+(i===1?'20':'30')+'秒　·　RTX 实机录制　·　活動記録「'+info.song+'」';
  toggle($('routes'),tabs[i]);$('chapters').replaceChildren();
  for(const [sec,name] of info.chapters){
    const b=document.createElement('button'),tm=document.createElement('time');
@@ -101,19 +154,59 @@ movie.ontimeupdate=()=>{
  const i=list.chapters.findLastIndex(([s])=>s<=movie.currentTime+.002);
  toggle($('chapters'),$('chapters').children[i],'aria-current')
 };
-for(const [value,name] of Object.entries({sunset:'日落',day:'盛夏',left:'长椅',right:'树梢',rain:'雨中',slope:'坡下',snow:'冬雪',garden:'小径',toward:'沿栏远望'})){
- const b=document.createElement('button');b.textContent=name;
- b.onclick=()=>{
-  toggle($('angles'),b);
-  for(const id of ['before','after'])$(id).src='同机位对比/'+id+'-'+value+'.webp'
- };$('angles').append(b)
+const choices=[["night","金泽站","灯光","旧版 DXR","新版 DXR","鼓门的木柱、顶棚和门前石地接收了不同颜色的灯光。"],["stage","野外舞台","灯光","旧版 DXR","新版 DXR","对照舞台边缘和花团下方的阴影。星空保留原有亮度。"],["market","近江町市场","灯光","旧版 DXR","新版 DXR","白天走进一服横丁，关东煮柜台和货架也有室内灯照明。"],["bridge","犀川大桥","灯光","旧版 DXR","新版 DXR","灯光沿钢梁和步道路面铺开，桥外河道仍然保持夜色。"],["hazy","卯辰山 · 晴天","场景","调整前","调整后","保留近处护栏和树叶的对比度，远处的街区逐层融入薄雾。"],["amber","卯辰山 · 黄昏","场景","调整前","调整后","傍晚的散射染上暖色。沿天际线看远山与市区的层次。"],["stone","石川桥","场景","调整前","调整后","石板之间保留细缝，铺面与边缘的纹理连续。"],["spring","限定樱花","场景","春季","冬季","四季只改变周围的草木。舞台樱花是独立布景，花色和数量保持一致。"],["fxpier","码头雨天","单项验证","天气参数关","天气参数开","同一帧雨景，只切换 DXR 的天气参数。注意水色、倒影与湿木板。"],["powder","兼六园积雪","单项验证","天气参数关","天气参数开","同一帧雪景，只切换 DXR 的天气参数。注意石灯笼与积雪交界的明暗。"],["fxnight","鼓门夜灯","单项验证","局部光追关","局部光追开","使用同一帧的颜色和深度，只切换 DXR 的候选灯。原场景灯光始终保留。"],["fxstage","舞台夜灯","单项验证","局部光追关","局部光追开","固定同一帧，只切换 DXR 的局部灯。舞台、树下和近处的地面均参与计算。"]];
+const trees={sunset:'日落',day:'盛夏',left:'长椅',right:'树梢',rain:'雨中',slope:'坡下',snow:'冬雪',garden:'小径',toward:'沿栏远望'};
+for(const [key,label] of Object.entries(trees)){
+ choices.push([key,label,'见晴台植被','调整前','调整后','见晴台林带调整前后的同机位对照。留意近处草叶和投影。']);
 }
-$('angles').firstElementChild.click();
-$('slide').oninput=()=>{$('compare').style.setProperty('--cut',$('slide').value+'%')};
-const pictures=["卯辰山_见晴台日落","卯辰山_盛夏","卯辰山_林间斜照","卯辰山_远眺金泽","卯辰山_红叶","卯辰山_林间小径","卯辰山_落雪","卯辰山_秋日林缘","卯辰山_金泽夜色","兼六园_唐崎松雪吊","兼六园_徽轸灯笼","兼六园_霞之池","兼六园_虹桥初雪","兼六园_雪后暮色","兼六园_桥头小径"];
+const groupHints={'灯光':'相同场景与机位，比较两版 DXR ＋ DLAA 渲染。','场景':'看远景雾层、石板接缝和限定舞台布景。','单项验证':'同一帧重新计算两次，只改变一项参数。','见晴台植被':'沿着护栏看看见晴台的四季。'};
+let switchCount=0;
+const picture=(src)=>new Promise((resolve,reject)=>{
+ const pic=new Image();pic.onload=()=>resolve(pic);pic.onerror=reject;pic.src=src;
+});
+async function showPair(button,[key,label,group,left,right,note]){
+ toggle($('angles'),button);
+ const request=++switchCount;
+ const box=$('compare');box.setAttribute('aria-busy','true');
+ try{
+   const pics=await Promise.all(['before','after'].map(name=>picture('同机位对比/'+name+'-'+key+'.webp')));
+   if(request!==switchCount)return;
+   for(let i=0;i<2;i++){
+     const id=i?'after':'before',txt=i?right:left;
+     const pic=pics[i];pic.id=id;pic.alt=label+' · '+txt;
+     $(id).replaceWith(pic);$(id+'-tag').textContent=txt;
+     $(id+'-link').href=pic.src;
+   }
+   $('note').textContent=note;
+   $('slide').setAttribute('aria-label',label+'，左侧为'+left+'，右侧为'+right+'。左右键调整分界。');
+   $('slide').oninput();
+ }catch{
+   if(request===switchCount)$('note').textContent='图片未能载入，请把同机位对比文件夹和影集放在一起。';
+ }finally{if(request===switchCount)box.setAttribute('aria-busy','false');}
+}
+$('slide').oninput=()=>{
+ const cut=Number($('slide').value);
+ $('compare').style.setProperty('--cut',cut+'%');
+ $('before-tag').hidden=cut<9;$('after-tag').hidden=cut>91;
+ $('slide').setAttribute('aria-valuetext','左侧 '+cut+'%，右侧 '+(100-cut)+'%');
+};
+for(const group of Object.keys(groupHints)){
+ const button=document.createElement('button');button.textContent=group;
+ button.onclick=()=>{
+  toggle($('sets'),button);$('hint').textContent=groupHints[group];$('angles').replaceChildren();
+  for(const row of choices.filter(x=>x[2]===group)){
+   const b=document.createElement('button');b.textContent=row[1];
+   b.onclick=()=>showPair(b,row);$('angles').append(b);
+  }
+  $('angles').firstElementChild.click();
+ };
+ $('sets').append(button);
+}
+$('sets').firstElementChild.click();
+const pictures=["犀川_樱花并木","金泽城_石川门","石川县立图书馆_木构穹顶","能登岛水族馆_鲸鲨","大野港_渔船","增穗浦_海上日落","玉泉院丸_枫红","尾山神社_秋夜","犀川大桥_夜雨","金泽站_鼓门夜灯","兼六园_雪中霞池","见晴台_黄昏","卯辰山_见晴台日落","卯辰山_盛夏","卯辰山_林间斜照","卯辰山_远眺金泽","卯辰山_红叶","卯辰山_林间小径","卯辰山_落雪","卯辰山_秋日林缘","卯辰山_金泽夜色","兼六园_唐崎松雪吊","兼六园_徽轸灯笼","兼六园_霞之池","兼六园_虹桥初雪","兼六园_雪后暮色","兼六园_桥头小径"];
 for(const name of pictures){
  const figure=document.createElement('figure'),a=document.createElement('a'),img=new Image(),cap=document.createElement('figcaption');
- a.target='_blank';a.href='实机相册/'+name+'.webp';img.loading='lazy';img.alt=cap.textContent=name.replace('_',' · ');
+ a.target='_blank';a.rel='noopener';a.href='实机相册/'+name+'.webp';img.loading='lazy';img.alt=cap.textContent=name.replace('_',' · ');
  img.src=a.href;a.append(img,cap);figure.append(a);$('photos').append(figure)
 }
 </script></body></html>

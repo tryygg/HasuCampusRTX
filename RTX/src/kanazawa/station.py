@@ -4,6 +4,7 @@ The X/Z basis in East/South is (.54464,-.83867) and (.83867,.54464).
 """
 
 from studio import *
+import stonework
 from trees import *
 from craft import *
 
@@ -723,12 +724,17 @@ def pavers():
             x = i * 1.033
             if i * i + j * j > 0 and abs(x) > 10.87:
                 continue
-            tint = C("d9bfae") * U(0.91, 1.039)
+            rnd()
+            c = "d9bfae"
             if abs(i) in [3, 4, 7, 8]:
-                tint = C("ca9f86") * U(0.935, 1.062)
+                c = "ca9f86"
+                rnd()
             if abs(i) in [0, 1]:
-                tint = C("e1c9b6") * U(0.948, 1.018)
-            b.box([x, -0.047, z], [1.026, 0.093, 1.027], tint, PAVING)
+                c = "e1c9b6"
+                rnd()
+            # The crossing diamonds and tactile path remain separate inserts.
+            if j == -11:
+                stonework.field(b, x, .036 + 15 * 1.034, 1.033, 53 * 1.034, -.0005, 1, 53, C(c) * .982)
             d = 0.169 if abs(i) < 8 else 0.151
             b.box([x + 0.516, -0.006, z + 0.517], [d, 0.017, d], C("927465") * U(0.91, 1.005), SLATE, pi / 4)
     # Tactile floor bars along the two bus shelters.

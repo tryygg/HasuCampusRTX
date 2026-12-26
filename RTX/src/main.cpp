@@ -11,6 +11,10 @@
 #include <algorithm>
 #include <unordered_set>
 #include <chrono>
+#include <atomic>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
 #include "WebView2.h"
 using namespace Microsoft::WRL;
 namespace fs=std::filesystem;
@@ -27,6 +31,8 @@ std::string utf8(const wstring& w){
 string hexcode(UINT i){std::ostringstream z;z<<"0x"<<std::hex<<i;return z.str();}
 void logline(const string& s){
  static auto start=GetTickCount64();
+ static std::mutex guard;
+ std::lock_guard<std::mutex> lock(guard);
  logfile<<(GetTickCount64()-start)<<" ms  "<<s<<std::endl;
 }
 void check(HRESULT hr){if(FAILED(hr))throw std::runtime_error("HRESULT "+hexcode(hr));}
@@ -53,6 +59,7 @@ void patch(string& src,const string& search,const string& replacement){
  src.replace(i,search.length(),replacement);
 }
 void integrate(string& src){
+ src.insert(0,"import {waterBounds as makeNativeWaterBounds} from \"./kanazawa/visibility.js\";\nimport {makeLightRig as makeNativeRig} from \"./kanazawa/lighting.js\";\n");
  // The original cache refresh picks up multi-material actors. The old pass
  // leaves red depth materials installed if a mesh has no userData.depth.
  patch(src,R"JS(let F=[];for(let J of d){let O=J.material.userData.depth;F.push(J.material,J.visible,J.layers.mask),J.layers.mask=1,!O||J.userData.noShadow||nt&&J.userData.far?J.visible=!1:(O.colorWrite=nt&&e.high,J.material=O)}let D=t.background;t.background=null,Wt.uLod.value=nt?0:1,s.setRenderTarget(P),s.clear(),s.render(t,Y),s.setRenderTarget(null),Wt.uLod.value=0,t.background=D,d.forEach((J,O)=>{J.material=F[O*3],J.visible=F[O*3+1],J.layers.mask=F[O*3+2]}),at.multiplyMatrices(Y.projectionMatrix,Y.matrixWorldInverse))JS",
@@ -121,20 +128,148 @@ void snapshot(const string& msg){
   std::ofstream out(evidence/(label+".png"),std::ios::binary);out.write((char*)data.data(),n);logline("Captured "+label);
  }
 }
+// SharedBuffer ownership moves from JS to a single render worker on "frame"
+// and back on completion. WebView COM calls stay on the window's STA.
+struct FrameWorker {
+ enum Result { webgl=0,native=1,stale=2,dropDLSS=3,disableDXR=4,retry=5 };
+ std::mutex mutex;
+ std::condition_variable event;
+ std::thread thread;
+ BYTE* job=nullptr;
+ unsigned serial=0;
+ bool closing=false;
+ std::atomic<bool> occupied{false},online{false};
+ bool activePage=false,pendingReady=false;
+ void navigating(){
+  ++graphics->epoch;activePage=false;pendingReady=false;
+ }
+ void readyForScript(){
+  if(!online.load()||occupied){pendingReady=true;return;}
+  pendingReady=false;
+  if(!graphics->ready){web->PostWebMessageAsString(L"off");return;}
+  if(!shared){
+   ComPtr<ICoreWebView2Environment12> e;check(env.As(&e));
+   const auto flag=_wgetenv(L"HASU_UPLOAD");
+   const bool useShared=graphics->surface.enabled&&!(flag&&!_wcsicmp(flag,L"staging"));
+   // Base layout 0..32 MiB input, 32..48 presentation fallback, 48..256
+   // static geometry. Reserve a second input bank only for direct output.
+   if(useShared&&SUCCEEDED(e->CreateSharedBuffer(SHARED+OUT_OFFSET,&shared))){
+    HANDLE handle=nullptr;
+    if(SUCCEEDED(shared->get_FileMappingHandle(&handle)))graphics->uploadMapping=handle;
+   }else check(e->CreateSharedBuffer(SHARED,&shared));
+   check(shared->get_Buffer(&memory));
+   reinterpret_cast<UINT*>(memory)[1023]=0;
+  }
+  // A new document needs its own sharedbufferreceived event even when
+  // the host survived a WebView reload. Never hand over a worker-owned buffer.
+  ComPtr<ICoreWebView2_17> out;check(web.As(&out));
+  const auto inputMode=_wgetenv(L"HASU_TRANSFER");
+  const bool forcePBO=inputMode&&!_wcsicmp(inputMode,L"pbo");
+  const auto data=wstring(L"{\"mode\":")+(graphics->capable?L"3":L"1")+
+    L",\"asyncInput\":"+(forcePBO?L"false":L"true")+
+    L",\"direct\":"+(graphics->surface.enabled?L"true}":L"false}");
+  check(out->PostSharedBufferToScript(shared.Get(),COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_WRITE,data.c_str()));
+  activePage=true;
+ }
+ void start(){
+  thread=std::thread([this](){
+   HRESULT apartment=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+   auto& gpu=*graphics;
+   // WebView2 creates its controller while DXR, pipelines and NGX start up.
+   // Publish the buffer only after both the page and renderer are ready.
+   try{gpu.init(profile);}catch(const std::exception& e){logline(e.what());}
+   online.store(true);
+   PostMessage(window,WM_APP+3,0,0);
+   bool retriedBuild=false;
+   for(;;){
+    BYTE* src;
+    {
+     std::unique_lock<std::mutex> lk(mutex);
+     event.wait(lk,[this]{return closing||job;});
+     if(closing)break;
+     src=job;job=nullptr;gpu.jobEpoch=serial;
+    }
+    Result code=webgl;
+    bool building=false;
+    try{
+     if(gpu.uploadMapping)gpu.connectUpload();
+     const auto* head=reinterpret_cast<const UINT*>(src);
+     if(head[226]){
+      building=true;
+      gpu.build(src,head[225]?1:0);
+      building=false;retriedBuild=false;
+     }
+     if(!gpu.stale())gpu.draw(src);
+     code=gpu.stale()?stale:!gpu.direct?webgl:gpu.surface.enabled?native:retry;
+    }catch(const Renderer::FeatureError& e){
+     logline(string("NGX: ")+e.what());code=dropDLSS;
+    }catch(const std::exception& e){
+     logline(string(building?"Scene build: ":"GPU worker: ")+e.what());
+     // Preserve the last committed scene. Retry a failed allocation once,
+     // with the old slot freed to reduce peak VRAM. Never blame DLSS for it.
+     if(building&&!retriedBuild&&gpu.recoverBuild(((UINT*)src)[225]?1:0)){
+      retriedBuild=true;code=retry;
+     }else code=disableDXR;
+    }
+    PostMessage(window,WM_APP+2,code,0);
+   }
+   if(gpu.sharedInput){
+    try{gpu.retire();}catch(const std::exception& e){logline(e.what());}
+    gpu.sharedInput.Reset();gpu.mappedHeap.Reset();
+   }
+   if(SUCCEEDED(apartment))CoUninitialize();
+  });
+ }
+ void post(BYTE* src){
+  if(occupied.exchange(true))return;
+  {
+   std::lock_guard<std::mutex> lk(mutex);
+   job=src;serial=graphics->epoch.load();
+  }
+  event.notify_one();
+ }
+ void complete(WPARAM state){
+  occupied=false;
+  if(!web||!controller)return;
+  const wchar_t* msg=L"done";
+  switch(state){
+   case native:msg=L"presented";break;
+   case stale:msg=L"dropped";break;
+   case retry:msg=L"retry";break;
+   case dropDLSS:graphics->capable=false;msg=L"native";break;
+   case disableDXR:graphics->ready=false;msg=L"off";break;
+  }
+  if(pendingReady)resume();
+  else if(activePage)web->PostWebMessageAsString(msg);
+ }
+ void resume(){
+  if(!pendingReady||!web)return;
+  try{readyForScript();}
+  catch(const std::exception& e){logline(e.what());web->PostWebMessageAsString(L"off");}
+ }
+ void close(){
+  if(!thread.joinable())return;
+  {
+   std::lock_guard<std::mutex> lk(mutex);
+   closing=true;
+  }
+  event.notify_one();
+  thread.join();
+ }
+ ~FrameWorker(){close();}
+};
+FrameWorker* worker=nullptr;
 void receive(const wstring& s){
  auto& gpu=*graphics;
  if(s==L"ready"){
-  if(!gpu.ready){web->PostWebMessageAsString(L"off");return;}
-  ComPtr<ICoreWebView2Environment12> e;check(env.As(&e));
-  check(e->CreateSharedBuffer(SHARED,&shared));check(shared->get_Buffer(&memory));
-  ComPtr<ICoreWebView2_17> out;check(web.As(&out));
-  check(out->PostSharedBufferToScript(shared.Get(),COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_WRITE,gpu.capable?L"3":L"1"));
- }else if(s==L"frame"&&memory&&gpu.ready){
-  if(((UINT*)memory)[226])gpu.build(memory,((UINT*)memory)[225]?1:0);
-  gpu.draw(memory);
-  web->PostWebMessageAsString(L"done");
+  if(!worker->activePage)worker->readyForScript();
+ }else if(s==L"frame"&&worker->activePage&&memory&&gpu.ready){
+  worker->post(memory);
+ }else if(s==L"invalidate"){
+  ++gpu.epoch;
  }else if(s.find(L"log:")==0)logline(utf8(s.substr(4,1500)));
  else if(s.find(L"mode:")==0){
+  ++gpu.epoch;
   wstring title=L"HasuCampus   |   ";
   title+=s==L"mode:3"?L"DXR  +  DLAA 原生":s==L"mode:2"?L"DXR  +  DLSS 质量":s==L"mode:1"?L"DXR 原生分辨率":L"原版";
   title+=L"    ·    F6 切换光影    F7 DLSS / DLAA    F11 全屏";
@@ -159,6 +294,15 @@ void bounds(){
 }
 void attach(ICoreWebView2Controller *c){
  controller=c;check(controller->get_CoreWebView2(&web));
+ if(NativeSurface::preferNative()){
+  try{
+   ComPtr<ICoreWebView2Controller2> glass;check(controller.As(&glass));
+   check(glass->put_DefaultBackgroundColor({0,0,0,0}));
+   graphics->surface.attach(window);
+  }catch(const std::exception& e){
+   graphics->surface.disable();logline(string("Using WebGL presenter: ")+e.what());
+  }
+ }
  ComPtr<ICoreWebView2Settings> settings;web->get_Settings(&settings);
  settings->put_AreDevToolsEnabled(FALSE);settings->put_AreDefaultContextMenusEnabled(FALSE);
  ComPtr<ICoreWebView2Settings3> extra;if(SUCCEEDED(settings.As(&extra)))extra->put_AreBrowserAcceleratorKeysEnabled(FALSE);
@@ -166,6 +310,7 @@ void attach(ICoreWebView2Controller *c){
  EventRegistrationToken token={};
  check(web->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([](ICoreWebView2*,ICoreWebView2NavigationStartingEventArgs* args){
   LPWSTR uri=nullptr;args->get_Uri(&uri);if(!uri||wstring(uri).find(address)!=0)args->put_Cancel(TRUE);
+  else worker->navigating();
   CoTaskMemFree(uri);return S_OK;
  }).Get(),&token));
  check(web->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>([](ICoreWebView2*,ICoreWebView2NewWindowRequestedEventArgs* a){
@@ -181,8 +326,7 @@ void attach(ICoreWebView2Controller *c){
   if(allow&&SUCCEEDED(args->TryGetWebMessageAsString(&txt))){
    try{receive(txt);}catch(std::exception& e){
     logline(string("Renderer error: ")+e.what());
-    if(graphics->capable&&memory&&((UINT*)memory)[7]){graphics->capable=false;web->PostWebMessageAsString(L"native");}
-    else {graphics->ready=false;web->PostWebMessageAsString(L"off");}
+    graphics->ready=false;web->PostWebMessageAsString(L"off");
    }
    CoTaskMemFree(txt);
   }
@@ -196,6 +340,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT m,WPARAM wp,LPARAM lp){
  static bool full=false;static WINDOWPLACEMENT place={sizeof(place)};
  if(m==WM_SIZE){bounds();if(controller)controller->put_IsVisible(wp!=SIZE_MINIMIZED);}
  if(m==WM_SETFOCUS&&controller&&!test)controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+ if(m==WM_APP+2){worker->complete(wp);return 0;}
+ if(m==WM_APP+3){worker->resume();return 0;}
  if(m==WM_APP+1){
   if(!full){
    GetWindowPlacement(hwnd,&place);
@@ -208,7 +354,7 @@ LRESULT CALLBACK proc(HWND hwnd,UINT m,WPARAM wp,LPARAM lp){
   }
   full=!full;return 0;
  }
- if(m==WM_DESTROY){if(controller)controller->Close();PostQuitMessage(0);return 0;}
+ if(m==WM_DESTROY){++graphics->epoch;worker->close();if(controller)controller->Close();PostQuitMessage(0);return 0;}
  return DefWindowProc(hwnd,m,wp,lp);
 }
 int WINAPI wWinMain(HINSTANCE app,HINSTANCE,LPWSTR arg,int){
@@ -223,7 +369,8 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,LPWSTR arg,int){
   profile=test?fs::current_path().parent_path()/"test"/"profile":fs::path(path)/"HasuCampusRTX";
   fs::create_directories(profile);if(test)fs::create_directories(evidence);
   logfile.open(test?evidence/"run.log":profile/"run.log");logline("HasuCampus RTX");
-  root=L"F:\\Download\\HasuCampus\\data";
+  root=fs::current_path().parent_path().parent_path()/"HasuCampus"/"data";
+  if(!fs::exists(root/"resources.json"))root=L"F:\\Download\\HasuCampus\\data";
   if(GetEnvironmentVariable(L"HASU_CAMPUS_ROOT",path,MAX_PATH))root=fs::path(path)/"data";
   string json=readfile(root/"resources.json");size_t pos=0;
   while((pos=json.find('"',pos))!=string::npos){
@@ -231,13 +378,15 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,LPWSTR arg,int){
   }
   logline("Local resource manifest "+std::to_string(files.size()));
   Renderer gpu;graphics=&gpu;
-  try{gpu.init(profile);}catch(std::exception& e){logline(e.what());}
+  FrameWorker renderer;worker=&renderer;
   WNDCLASS wc={};wc.hInstance=app;wc.lpfnWndProc=proc;wc.lpszClassName=L"CampusDXR";wc.hCursor=LoadCursor(nullptr,IDC_ARROW);
   wc.hbrBackground=(HBRUSH)GetStockObject(BLACK_BRUSH);RegisterClass(&wc);
   int w=test?1600:std::min(1600,GetSystemMetrics(SM_CXSCREEN)*8/9);
   RECT r={0,0,w,w*9/16};AdjustWindowRect(&r,WS_OVERLAPPEDWINDOW,FALSE);
   window=CreateWindowEx(test?WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE:0,wc.lpszClassName,L"HasuCampus RTX",WS_OVERLAPPEDWINDOW,
     test?-8000:CW_USEDEFAULT,test?0:CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,nullptr,nullptr,app,nullptr);
+  if(!window)throw std::runtime_error("Cannot open window");
+  renderer.start();
   ShowWindow(window,test?SW_SHOWNOACTIVATE:SW_SHOW);
   SetEnvironmentVariable(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",L"--force-high-performance-gpu --use-angle=d3d11 --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion");
   check(CreateCoreWebView2EnvironmentWithOptions(nullptr,(profile/"WebView").c_str(),nullptr,Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
@@ -249,7 +398,7 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,LPWSTR arg,int){
      }).Get());
    }).Get()));
   MSG msg;while(GetMessage(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessage(&msg);}
-  gpu.stats();web.Reset();shared.Reset();controller.Reset();env.Reset();logline("WebView closed");
+  renderer.close();gpu.stats();web.Reset();shared.Reset();controller.Reset();env.Reset();logline("WebView closed");
  }catch(std::exception& err){fail(err.what());return 1;}
  logline("Graphics released");CoUninitialize();logline("Clean exit");return 0;
 }
