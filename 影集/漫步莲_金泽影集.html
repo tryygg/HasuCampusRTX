@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>见晴台与雪之兼六园 · 漫步莲</title>
+<style>
+:root{color-scheme:light;--ink:#293e40;--mute:#52696a;--pink:#b43a66;--green:#147460;--line:#e0e7e4;--light:#faeeef;font:16px/1.65 'Microsoft YaHei UI','PingFang SC',sans-serif;scroll-behavior:smooth}
+*{box-sizing:border-box}body{margin:0;background:#fffdf9;color:var(--ink)}
+main,nav,footer{width:min(1216px,92vw);margin:auto}nav{display:flex;align-items:center;justify-content:space-between;min-height:72px;border-bottom:1px solid var(--line);gap:18px}
+a{color:inherit;text-decoration:none}a:hover,button:hover{color:var(--pink)}button{font:inherit;color:inherit;border:0;background:none;margin:0;padding:0;cursor:pointer}
+:focus-visible{outline:3px solid #c14674;outline-offset:3px}nav b{white-space:nowrap;font-size:18px;display:flex;align-items:center;letter-spacing:.13em}svg{width:31px;height:31px;margin-right:10px}nav div{display:flex;gap:28px;font-size:14px;color:var(--mute)}
+section{padding:36px 0 42px;border-bottom:1px solid var(--line);scroll-margin-top:6px}
+h1,h2{font-weight:750;letter-spacing:.06em;line-height:1.32;margin:0}h1{font-size:clamp(28px,3.3vw,45px)}h2{font-size:clamp(23px,2.6vw,32px)}
+.title{display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap;margin-bottom:21px}
+p,figcaption{font-size:14px;margin:10px 0 0;color:var(--mute)}.pills{display:flex;flex-wrap:wrap;gap:7px}.pills button{border:1px solid #dce5df;font-size:14px;border-radius:35px;padding:7px 14px;background:#fff}
+.pills button[aria-pressed=true]{color:#fff;background:var(--green);border-color:var(--green)}
+#routes button[aria-pressed=true]{background:var(--pink);border-color:var(--pink)}
+video{background:#162b32;border-radius:15px;width:100%;display:block;aspect-ratio:16/9;max-height:73svh;object-fit:contain}
+.meta{display:flex;justify-content:space-between;gap:14px;color:var(--mute);font-size:14px;margin:13px 0 17px;flex-wrap:wrap}
+.meta a,.feature a,.ref{font-weight:600;color:var(--green);text-decoration:underline;text-underline-offset:4px}
+#chapters{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:5px 12px}
+#chapters button{padding:7px 10px;text-align:left;font-size:14px;border-radius:8px}#chapters button[aria-current=true],#chapters button:hover{color:#982e59;background:var(--light)}
+time{margin-right:10px;color:var(--green);font:13px Consolas,monospace}
+.feature{display:grid;grid-template-columns:1.55fr .78fr;align-items:center;gap:4vw}
+.feature a img{display:block;width:100%;border-radius:14px}
+.feature p{font-size:16px;line-height:2;margin:16px 0}
+.feature a{font-size:14px}
+#compare{--cut:42%;position:relative;isolation:isolate;aspect-ratio:16/9;overflow:hidden;border-radius:14px;margin-top:19px;background:#e1eceb}
+#compare img,#compare input{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;margin:0}#compare input{opacity:0;cursor:ew-resize;z-index:4}
+#compare:focus-within{outline:3px solid var(--green);outline-offset:4px}#before{clip-path:inset(0 calc(100% - var(--cut)) 0 0)}
+#compare i{position:absolute;top:0;bottom:0;left:var(--cut);width:3px;transform:translateX(-50%);background:#fff;box-shadow:0 0 12px #14362d33}
+#compare i::before{content:'‹　›';font:700 18px/42px sans-serif;white-space:nowrap;text-align:center;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:42px;background:#fff;border-radius:50%;color:var(--green);box-shadow:0 3px 13px #1237323f}
+#compare span{position:absolute;left:18px;top:16px;border-radius:10px;background:#142e32c9;color:#fff;padding:4px 12px;font-size:13px}
+#compare .updated{left:auto;right:18px}
+#photos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:23px 16px}
+#photos figure{margin:0}
+#photos img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:11px}
+#photos a:hover figcaption{color:var(--pink)}figcaption{letter-spacing:.05em;margin-top:6px}
+footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;color:var(--mute);padding:23px 0 35px;font-size:14px}
+footer a{color:var(--green)}@media(max-width:815px){nav div{gap:15px;font-size:13px}.feature{grid-template-columns:1fr}.feature img{max-height:none}.feature p{margin:10px 0;font-size:14px}section{padding:27px 0 32px}#photos{grid-template-columns:1fr 1fr}.title{gap:15px}.pills button{padding:6px 12px;font-size:13px}#chapters{grid-template-columns:1fr 1fr}#chapters button{font-size:12px;padding:6px;}time{font-size:11px;margin-right:5px}#compare span{left:10px;top:9px;font-size:11px}#compare .updated{right:10px}video{border-radius:10px}}
+@media(max-width:535px){nav b{font-size:16px;letter-spacing:0}nav div{gap:11px;font-size:12px}svg{width:23px;margin-right:4px}nav{gap:8px;min-height:54px}.meta{gap:5px;font-size:13px}#photos{gap:14px 9px}figcaption{font-size:12px}#chapters button time{display:block}#chapters{gap:1px}#compare i::before{width:32px;font:700 14px/32px sans-serif}}
+@media(prefers-reduced-motion:reduce){:root{scroll-behavior:auto}}
+</style></head>
+<body id="top"><nav>
+<b><svg viewBox="-24 -24 48 48" aria-hidden="true" fill="#ec81a3"><defs><path id="petal" d="M0 1C-12-6-8-22-3-21Q0-15 3-21C8-22 12-6 0 1"/></defs><use href="#petal"/><use href="#petal" transform="rotate(72)"/><use href="#petal" transform="rotate(144)"/><use href="#petal" transform="rotate(216)"/><use href="#petal" transform="rotate(288)"/><circle fill="#fff2b8" r="4.7"/></svg>漫步莲</b>
+<div><a href="#film">影片</a><a href="#scene">兼六园</a><a href="#look">前后对比</a><a href="#gallery">相册</a></div></nav>
+<main>
+<section id="film">
+ <div class="title"><h1>四季见晴台，雪落兼六园</h1><div class="pills" id="routes"><button aria-pressed="true">四季短片 · 1分20秒</button><button aria-pressed="false">金泽六景 · 1分30秒</button></div></div>
+ <video id="movie" controls preload="auto" playsinline aria-label="漫步莲金泽实机影片" poster="实机相册/卯辰山_见晴台日落.webp" src="四季见晴台_雪落兼六园.mp4"></video>
+ <div class="meta"><span id="bgm"></span><a id="file" target="_blank">打开视频文件 ↗</a></div>
+ <div id="chapters" aria-label="影片章节"></div>
+</section>
+<section id="scene" class="feature">
+ <a href="兼六园_雪枝与小舟_特别取景.webp" target="_blank"><img src="兼六园_雪枝与小舟_特别取景.webp" alt="雪花飘向霞之池，石灯笼旁的小舟靠在松树下" width="2368" height="1536" style="height:auto" loading="lazy"></a>
+ <div><h2>雪枝与小舟</h2>
+ <p>在霞之池边，隔着一条小舟，望向唐崎松的雪吊。</p>
+ <p>短片最后一段借鉴村野沙耶香「蓮ノ空歌留多」的构图。取景时加了三维木舟和覆雪的树枝，也调整了近岸、树位和光雾。打开正式地图时，池畔仍是原来的模样。</p>
+ <a href="实机相册/兼六园_霞之池.webp" target="_blank">看常规地图里的霞之池 ↗</a></div>
+</section>
+<section id="look">
+ <div class="title"><h2>见晴台的变化</h2><p>拖动分界线，在相同机位看林带、草叶和投影。</p></div>
+ <div id="angles" class="pills"></div>
+ <div id="compare">
+  <img id="after" alt="植被更新后"><img id="before" alt="植被更新前"><i aria-hidden="true"></i>
+  <span>更新前</span><span class="updated">更新后</span>
+  <input id="slide" type="range" min="0" max="100" value="42" aria-label="更新前画面所占百分比">
+ </div>
+</section>
+<section id="gallery">
+ <div class="title"><h2>金泽实机相册</h2><p>点击照片查看 2560 × 1440 大图</p></div>
+ <div id="photos"></div>
+</section>
+</main>
+<footer><span>漫步莲　·　金泽散步</span><a href="#top">回到影片 ↑</a></footer>
+<script>
+const $=id=>document.getElementById(id);
+const lists=[{"file":"四季见晴台_雪落兼六园.mp4","cover":"卯辰山_见晴台日落","size":"1920 × 1080","song":"優しさに包まれて","chapters":[[0,"春 · 沿小径走向长椅"],[6.2,"春 · 风过见晴台"],[12.4,"夏 · 树荫下的金泽"],[18.4,"夏 · 雨落林间"],[23.7,"秋 · 红叶"],[29.1,"秋 · 斜阳映山"],[34.6,"见晴台 · 日落"],[42.6,"夏夜 · 万家灯火"],[47.6,"冬 · 见晴台初雪"],[52.8,"兼六园 · 踏雪过虹桥"],[58.4,"唐崎松 · 雪吊"],[63.3,"霞之池 · 雪中倒影"],[67.9,"徽轸灯笼 · 岁暮"],[72.5,"雪枝与小舟 · 特别取景"]]},{"file":"漫步金泽_活动记录配乐版.mp4","cover":"兼六园_雪后暮色","size":"1600 × 900","song":"昼下がりの木漏れ日","chapters":[[0,"金泽站 · 鼓门"],[6.6,"迎宾穹顶"],[9.5,"兼六园 · 虹桥"],[17,"霞之池"],[19.8,"唐崎松雪吊"],[23.8,"近江町市场"],[29.2,"一服横丁 · 关东煮"],[39.8,"主计町 · 浅野川"],[46.3,"暗坂"],[53.3,"东茶屋街 · 二番丁"],[62.6,"和菓子与茶道"],[84.4,"卯辰山 · 见晴台"]]}];
+const movie=$('movie'),tabs=[...$('routes').children];
+function toggle(box,item,attr='aria-pressed'){
+ for(const x of box.children)x.setAttribute(attr,x===item?'true':'false')
+}
+let list=null;
+function selectFilm(i){
+ const info=lists[i];if(list===info)return;
+ if(list){
+   movie.pause();movie.poster='实机相册/'+info.cover+'.webp';movie.src=info.file;movie.load();
+ }
+ list=info;
+ $('file').href=info.file;
+ $('bgm').textContent=info.size+'　·　RTX 实机录制　·　活動記録「'+info.song+'」';
+ toggle($('routes'),tabs[i]);$('chapters').replaceChildren();
+ for(const [sec,name] of info.chapters){
+   const b=document.createElement('button'),tm=document.createElement('time');
+   tm.textContent=Math.floor(sec/60)+'∶'+String(Math.floor(sec%60)).padStart(2,'0');
+   b.append(tm,name);b.onclick=()=>{movie.currentTime=sec;movie.play().catch(()=>{});};
+   $('chapters').append(b)
+ }
+ toggle($('chapters'),$('chapters').firstElementChild,'aria-current')
+}
+tabs.forEach((t,i)=>t.onclick=()=>selectFilm(i));selectFilm(0);
+movie.ontimeupdate=()=>{
+ const i=list.chapters.findLastIndex(([s])=>s<=movie.currentTime+.002);
+ toggle($('chapters'),$('chapters').children[i],'aria-current')
+};
+for(const [value,name] of Object.entries({sunset:'日落',day:'盛夏',left:'长椅',right:'树梢',rain:'雨中',slope:'坡下',snow:'冬雪',garden:'小径',toward:'沿栏远望'})){
+ const b=document.createElement('button');b.textContent=name;
+ b.onclick=()=>{
+  toggle($('angles'),b);
+  for(const id of ['before','after'])$(id).src='同机位对比/'+id+'-'+value+'.webp'
+ };$('angles').append(b)
+}
+$('angles').firstElementChild.click();
+$('slide').oninput=()=>{$('compare').style.setProperty('--cut',$('slide').value+'%')};
+const pictures=["卯辰山_见晴台日落","卯辰山_盛夏","卯辰山_林间斜照","卯辰山_远眺金泽","卯辰山_红叶","卯辰山_林间小径","卯辰山_落雪","卯辰山_秋日林缘","卯辰山_金泽夜色","兼六园_唐崎松雪吊","兼六园_徽轸灯笼","兼六园_霞之池","兼六园_虹桥初雪","兼六园_雪后暮色","兼六园_桥头小径"];
+for(const name of pictures){
+ const figure=document.createElement('figure'),a=document.createElement('a'),img=new Image(),cap=document.createElement('figcaption');
+ a.target='_blank';a.href='实机相册/'+name+'.webp';img.loading='lazy';img.alt=cap.textContent=name.replace('_',' · ');
+ img.src=a.href;a.append(img,cap);figure.append(a);$('photos').append(figure)
+}
+</script></body></html>
