@@ -828,7 +828,10 @@ function climateJump(){
 }
 function draw(render){
  if(bypass!==!!(tn||_n))Ua();
- if(test&&verify.started)Wt.uTime.value=17.5;
+ if(test&&verify.started){
+  Wt.uTime.value=17.5;
+  verify.syncWeather?.();
+ }
  if(!mode||!mem||_n||tn||ro||!W){
   restoreSurface();if(history||transfers.length)invalidate();
   render();if(test)verify.original();return;
@@ -917,6 +920,14 @@ addEventListener("keydown",e=>{
 // Test-only camera sequence, disabled in user sessions.
 const verify={
  started:false,index:0,step:0,t0:0,
+ // Keep the raster and DXR weather inputs in phase across screenshot runs.
+ // The separate weather and motion tests supply their own verify objects.
+ wind:[.63,.425,.76,12],
+ syncWeather(){
+  const {wxLand,wxWind}=campusWeather.uniforms;
+  wxLand.value[3]=Wt.uTime.value;
+  wxWind.value.set(this.wind);
+ },
  spots:[["stage","night"],["avenue","day"],["garden","dusk"],["classroom","day"]],
  save(surface,suffix){
   const label=this.spots[this.index].join("-")+"-"+suffix;
