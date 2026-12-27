@@ -158,6 +158,10 @@ def horizontal(a):
 def noren(b, p, w, h, color="39415d", caption=None, leaves=5, letter="f6ebe0", breeze=0.63, tier=1):
     # Individual linen panels sewn around a bamboo pole. Keep the billowing
     # envelope narrow so the edges stay clear of the wooden jamb.
+    # Add panels for long signs without moving random details in the rest of
+    # the street. Cut any extra pieces from the same rolls of dyed fabric.
+    rolls = [U(0.952, 1.032) for _ in range(leaves)]
+    leaves = max(leaves, len(caption or ()))
     with b.at(p):
         b.rod([-w * 0.5 - 0.08, 0.013, 0], [w * 0.5 + 0.08, 0.013, 0], 0.019, "96734e", WOOD, m=12, cap=True)
         for i in range(leaves):
@@ -171,7 +175,7 @@ def noren(b, p, w, h, color="39415d", caption=None, leaves=5, letter="f6ebe0", b
             y = -0.032 - h * v + 0.008 * np.sin(u * 6.0 + x + i) * v
             b.grid(
                 np.stack([x, y, z], -1),
-                C(color) * U(0.952, 1.032),
+                C(color) * rolls[i % len(rolls)],
                 FLAG,
                 np.stack([u, v], -1),
                 extra=v.ravel() * breeze,

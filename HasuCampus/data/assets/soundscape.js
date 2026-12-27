@@ -3,9 +3,65 @@
 // a second copy. A far source fades out before another anchor takes over.
 const clamp=x=>Math.max(0,Math.min(1,x));
 const busLevel=(id,n)=>clamp((Number(document.getElementById(id)?.value??localStorage[id]??n)||0)/100);
+// Early wall reflections and a soft diffuse tail. The two short, seeded
+// stereo impulses are created once per audio context. No microphone, extra
+// recording, or second context is needed to cross a doorway.
+function response(ctx,hall){
+ const rate=ctx.sampleRate,seconds=hall?.96:.33;
+ const b=ctx.createBuffer(2,Math.ceil(rate*seconds),rate);
+ let seed=hall?37823:8507;
+ for(let ch=0;ch<2;ch++){
+  const samples=b.getChannelData(ch);
+  const taps=hall?[.021,.036,.061,.082]:[.006,.012,.019,.028];
+  for(let i=0;i<taps.length;i++){
+   const wall=taps[i]+((ch+i)%2?.0011:0);
+   samples[Math.round(wall*rate)]=(i===2?-1:1)*(.56-.084*i);
+  }
+  let h=0,sum=0;
+  const first=Math.floor(rate*taps[1]);
+  for(let i=0;i<samples.length;i++){
+   if(i>=first){
+    seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+    h+=.38*(seed/2147483648-1-h);
+    samples[i]+=h*.155*Math.sqrt(16000/samples.length)*Math.exp(-7.1*(i-first)/samples.length);
+   }
+   sum+=samples[i]*samples[i];
+  }
+  const norm=1/Math.sqrt(sum);
+  for(let i=0;i<samples.length;i++)samples[i]*=norm;
+ }
+ return b;
+}
 export function makeSoundscape({context,climate,campus,X,Nt}){
  let ctx,mix,lowpass,steps,live=false,started=false,foot=0,next=0,previous,table,points;
  const clips=new Map(),channels=new Map(),dir=new X(),up=new X(),mat=new Nt(),eye=new X();
+ let local,space,place,foley=40,moisture=0;
+ const impulses=[];
+ function releaseSpace(){
+  if(!space)return;
+  for(const [filter,echo,returnGain] of space){
+   steps.disconnect(filter);local.disconnect(filter);
+   filter.disconnect();echo.disconnect();returnGain.disconnect();
+  }
+  space=null;
+ }
+ function blendSpace(room,hall,pause){
+  if(pause||!table?.roomAt){releaseSpace();return}
+  if(!space){
+   if(room+hall<.01||!ctx.createConvolver)return;
+   space=[0,1].map(i=>{
+    const filter=ctx.createBiquadFilter(),echo=ctx.createConvolver(),returnGain=ctx.createGain();
+    echo.normalize=false;echo.buffer=impulses[i]??=response(ctx,i);
+    filter.type='lowpass';filter.frequency.value=i?3750:5350;filter.Q.value=-1;
+    returnGain.gain.value=0;
+    steps.connect(filter);local.connect(filter);
+    filter.connect(echo).connect(returnGain).connect(ctx.destination);
+    return [filter,echo,returnGain];
+   });
+  }
+  glide(space[0][2].gain,.165*room,.109);
+  glide(space[1][2].gain,.205*hall,.162);
+ }
  const fallback=[[-9,4,9],[10,5,22],[-8,4,39],[-10,4,60],[12,3,-40],[-190,-12,-68],[-205,-9,-27],[-365,-9,236]];
  function survey(){
    const tree=[],shore=[],stream=[];
@@ -41,6 +97,7 @@ export function makeSoundscape({context,climate,campus,X,Nt}){
    mix=ctx.createGain();mix.gain.value=0;
    lowpass=ctx.createBiquadFilter();lowpass.type='lowpass';lowpass.Q.value=-.42;lowpass.frequency.value=15100;
    mix.connect(lowpass).connect(ctx.destination);steps=ctx.createGain();steps.connect(ctx.destination);
+   local=ctx.createGain();local.gain.value=0;local.connect(ctx.destination);
    for(const name of ['wind','bushwarbler','suzumushi','semi','stream','shop','transit','shallows','shower','drips','step0','step1','step2','step3','step4','step5']){
      fetch(new URL('./ambience/'+name+'.ogg',import.meta.url)).then(r=>{
        if(!r.ok)throw Error(name+' '+r.status);return r.arrayBuffer()
@@ -57,7 +114,8 @@ export function makeSoundscape({context,climate,campus,X,Nt}){
  function quiet(){
    if(!ctx)return;
    mix.gain.cancelScheduledValues(ctx.currentTime);
-   mix.gain.value=0;steps.gain.value=0;live=false;
+   local.gain.cancelScheduledValues(ctx.currentTime);local.gain.value=0;
+   mix.gain.value=0;steps.gain.value=0;releaseSpace();live=false;
  }
  document.addEventListener('visibilitychange',()=>{if(document.hidden)quiet();else if(started)resume()});
  window.addEventListener('pagehide',quiet);
@@ -85,9 +143,13 @@ export function makeSoundscape({context,climate,campus,X,Nt}){
        panner.positionX.value=pos[0];panner.positionY.value=pos[1];panner.positionZ.value=pos[2];
        source.connect(panner).connect(volume);
      }else source.connect(volume);
-     volume.connect(mix);
+     const bus=key==='shop'&&table?.roomAt?local:mix;
+     volume.connect(bus);
      source.start(t,(t*rate+source.buffer.duration*(.1+Math.random()*.75))%source.buffer.duration);
-     channels.set(key,a={source,volume,panner});
+     channels.set(key,a={source,volume,panner,bus});
+   }
+   if(key==='shop'&&a.bus!==(table?.roomAt?local:mix)){
+     a.volume.disconnect();a.bus=table?.roomAt?local:mix;a.volume.connect(a.bus);
    }
    if(a.sleep){clearTimeout(a.timer);a.sleep=false}
    if(pos&&a.panner){
@@ -108,12 +170,12 @@ export function makeSoundscape({context,climate,campus,X,Nt}){
    const fade=clamp((range-d)/(.67*range));
    layer(key,name,height*fade*fade/(1+(d/(.48*range))**2),spot,rate);
  }
- function step(snow,run,original){
+ function step(snow,run,original,feet){
    if(!live||document.hidden)return false;
    const name=snow?'step'+((foot++*5+Math.floor(Math.random()*2))%6):null;
    const b=clips.get(name);
    if(!b){
-     if(!original&&!snow)originalFoot(run);
+     if(!original)originalFoot(run,feet);
      return false;
    }
    const source=ctx.createBufferSource(),gain=ctx.createGain();
@@ -128,14 +190,29 @@ export function makeSoundscape({context,climate,campus,X,Nt}){
    clips.set(id,null);
    fetch('shoe/'+i+'.wav').then(r=>r.arrayBuffer()).then(b=>ctx.decodeAudioData(b)).then(b=>clips.set(id,b)).catch(()=>clips.delete(id));
  }
- function originalFoot(run){
-   const site=table?.surface?.(eye.x,eye.z)??40;
+ function ground(feet){
+   return table?.surface?.(feet?.x??eye.x,feet?.z??eye.z,feet?feet.y+1.5:eye.y)??40;
+ }
+ function originalFoot(run,feet){
+   const site=foley=ground(feet);
    const i=site+(foot++%5),id='tile'+i;
    if(!clips.has(id))readyStep(i);
    const b=clips.get(id);if(!b)return;
    const a=ctx.createBufferSource(),g=ctx.createGain();
    g.gain.value=busLevel('stepLevel',46)*(.44+.17*run);a.buffer=b;a.playbackRate.value=.975+.1*run+Math.random()*.05;
-   a.connect(g).connect(steps);a.onended=()=>{a.disconnect();g.disconnect()};a.start()
+   a.connect(g).connect(steps);a.onended=()=>{a.disconnect();g.disconnect()};a.start();
+   const drops=clips.get('drips');
+   if(moisture>.09&&drops&&site===40&&g.gain.value){
+    // Small heel splash. Vary the portion of the local rain recording.
+    const rush=ctx.createBufferSource(),gain=ctx.createGain(),t=ctx.currentTime+.012;
+    rush.buffer=drops;rush.playbackRate.value=1.16+.19*run;
+    gain.gain.setValueAtTime(0,t);
+    gain.gain.linearRampToValueAtTime(g.gain.value*.36*moisture,t+.009);
+    gain.gain.exponentialRampToValueAtTime(.00001,t+.155);
+    rush.connect(gain).connect(steps);
+    rush.onended=()=>{rush.disconnect();gain.disconnect()};
+    rush.start(t,Math.random()*Math.max(0,drops.duration-.31),.237);
+   }
  }
  function tick(view){
    if(!ctx||!live||document.hidden||ctx.state!=='running')return;
@@ -147,10 +224,12 @@ export function makeSoundscape({context,climate,campus,X,Nt}){
    if(previous!==zone){
       for(const key of Object.keys(anchors))delete anchors[key];
       previous=zone;
-      if(away)for(const base of [40,48,64])for(let i=0;i<5;i++)readyStep(base+i);
+      releaseSpace();moisture=0;
+      if(away)for(const base of [40,48,56,64,227])for(let i=0;i<5;i++)readyStep(base+i);
       if(!points)points=survey();
       table=indoor?{}:away?(world.userData.sounds??{tree:[[-6,4,3],[7,3,-5]]}):points;
       mix.gain.cancelScheduledValues(ctx.currentTime);mix.gain.value=0;
+      local.gain.cancelScheduledValues(ctx.currentTime);local.gain.value=0;
       for(const [key,a] of channels){a.volume.gain.cancelScheduledValues(ctx.currentTime);a.volume.gain.value=0}
    }
    const listener=ctx.listener;
@@ -163,22 +242,31 @@ export function makeSoundscape({context,climate,campus,X,Nt}){
    const bright=1-night,open=(1-rain*.91)*(1-snow*.78);
    const breeze=.81+.19*Math.sin(clock*.53+eye.z*.023)+.06*Math.sin(clock*1.46);
    const m=pause?0:busLevel('natureLevel',44);
+   place=table?.roomAt?.(eye.x,eye.y,eye.z);
+   const shop=place?.room??0,hall=place?.hall??0;
+   const enclosure=clamp(shop+.52*hall);
+   moisture=away&&!roof?clamp(g.value[1])*(1-enclosure):0;
+   foley=ground(view.body);
+   blendSpace(shop,hall,pause);
+   glide(local.gain,m*(1-.09*shop),m===0?.013:.16);
    glide(mix.gain,m*(indoor?.32:1),m===0?.013:.16);
-   glide(lowpass.frequency,indoor?1560:roof?7800:16000,.135);
-   layer('air','wind',(.23+.21*rain+.105*snow)*breeze*(.92-.23*night));
-   layer('rain','shower',rain*(roof?.52:1.04));
+   const cutoff=roof?7800:16000;
+   glide(lowpass.frequency,indoor?1560:cutoff+(2080-cutoff)*enclosure,.135);
+   layer('air','wind',(.23+.21*rain+.105*snow)*breeze*(.92-.23*night)*(1-.69*enclosure));
+   layer('rain','shower',rain*(roof?.52:1.04)*(1-.67*enclosure));
    layer('birds','bushwarbler',indoor?(.19+.28*spring)*bright*open:0);
    layer('insects','suzumushi',indoor?.17*night*(summer+fall):0);
    layer('indoorRain','drips',indoor?rain*.8:0);
-   source('gutter','drips',edge?[edge]:null,rain*1.27,10,.96);
-   const grove=table.tree,volume=table.wild??1;
+   source('gutter','drips',edge?[edge]:null,rain*1.27*(1-.75*enclosure),10,.96);
+   const grove=table.tree,volume=(table.wild??1)*(1-.8*enclosure);
    source('chiff','bushwarbler',grove,(.25+.26*dawn+.18*spring-.12*summer)*open*bright*(1-.78*winter)*volume,36,.968);
    source('cicada','semi',grove,.435*summer*open*bright*(1-.6*dusk)*volume,29,1);
    source('cricket','suzumushi',grove,.27*(summer+.82*fall+.18*spring)*open*(night+.38*dusk)*volume,42,.95);
    source('bank','shallows',table.shore,.86-.21*winter,25,1.016);
    source('brook','stream',table.stream,.38+.086*rain,21,.93);
-   source('traffic','transit',table.transit,.4-.18*night,66,1);
+   source('traffic','transit',table.transit,(.4-.18*night)*(1-.72*enclosure),66,1);
    source('shop','shop',table.shop,.55*bright*(1-.28*dusk),17,.986)
  }
- return {tick,step,resume,info:()=>({state:ctx?.state,files:clips.size,channels:[...channels].filter(([k,v])=>!v.sleep).map(([k])=>k),level:mix?.gain.value,cutoff:lowpass?.frequency.value})}
+ return {tick,step,resume,info:()=>({state:ctx?.state,files:clips.size,channels:[...channels].filter(([k,v])=>!v.sleep).map(([k])=>k),level:mix?.gain.value,cutoff:lowpass?.frequency.value,
+  surface:foley,moisture,room:place?.room??0,hall:place?.hall??0,returns:space?.map(v=>v[2].gain.value)??[]})}
 }

@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet("stage","blossom","water","motion","transfer","lighting","walks","reload","benchmark","window","texture","spatial","pan","cpu")]
+    [ValidateSet("stage","blossom","weather","water","motion","deform","deform-transfer","transfer","lighting","walks","reload","benchmark","window","texture","spatial","grass","pan","cpu")]
     [string]$Scene,
     [ValidateSet(1280,1440,1600,1920,2560)][int]$Width=1600,
     [ValidateSet("auto","pbo","webgl","texture","webgpu")][string]$Transport="auto",
@@ -8,8 +8,13 @@ param(
 )
 $ErrorActionPreference="Stop"
 $Scene=$Scene.ToLowerInvariant()
+if($Transport -eq "auto" -and $Scene -eq "deform"){$Transport="pbo"}
+if($Transport -eq "auto" -and $Scene -eq "deform-transfer"){$Transport="texture"}
+if(($Scene -eq "deform" -and $Transport -ne "pbo") -or ($Scene -eq "deform-transfer" -and $Transport -ne "texture")){
+    throw "Run deform or deform-transfer with the default transport"
+}
 if($AllViews -and $Scene -ne "spatial"){throw "Use -AllViews with spatial"}
-if($Transport -ne "auto" -and $Scene -notin "benchmark","cpu","window","pan","reload","walks" -and !($Scene -eq "transfer" -and $Transport -eq "webgl")){
+if($Transport -ne "auto" -and $Scene -notin "benchmark","cpu","window","pan","reload","walks","deform","deform-transfer" -and !($Scene -eq "transfer" -and $Transport -eq "webgl")){
     throw "Use -Transport with benchmark, cpu, pan, window, reload, walks or transfer -Transport webgl"
 }
 if($Transport -eq "webgl" -and $Scene -notin "benchmark","transfer"){throw "This test needs direct output"}
@@ -42,8 +47,11 @@ foreach($file in "HasuCampusRTX.exe","nvngx_dlss.dll","campus.cso","resolve.cso"
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "bin\$file") -Destination $app
 }
 $js=[IO.File]::ReadAllText((Join-Path $PSScriptRoot "bin\bridge.js"))
-$sequence=if($Scene -eq "cpu"){"pan"}else{$Scene}
+$sequence=if($Scene -eq "cpu"){"pan"}elseif($Scene -eq "grass"){"spatial"}else{$Scene}
 $test=[IO.File]::ReadAllText((Join-Path $PSScriptRoot "src\$sequence-test.js"))
+if($Scene -eq "grass"){
+    $test+=[Environment]::NewLine+[IO.File]::ReadAllText((Join-Path $PSScriptRoot "src\grass-test.js"))
+}
 if($AllViews){$test=$test.Replace("const allViews=false;","const allViews=true;")}
 $first=$js.IndexOf('// Test-only camera sequence')
 $end=$js.IndexOf('send("ready");')
@@ -64,7 +72,7 @@ $campus=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\HasuCampus"))
 if(!$env:HASU_CAMPUS_ROOT -and (Test-Path -LiteralPath (Join-Path $campus "data\resources.json"))){
     $psi.EnvironmentVariables["HASU_CAMPUS_ROOT"]=$campus
 }
-$direct=($Scene -in "walks","transfer","reload","benchmark","window","texture","spatial","pan","cpu") -and $Transport -ne "webgl"
+$direct=($Scene -in "walks","transfer","reload","benchmark","window","texture","spatial","grass","pan","cpu","deform-transfer") -and $Transport -ne "webgl"
 $psi.EnvironmentVariables["HASU_PRESENT"]=if($direct){"direct"}else{"webgl"}
 $psi.EnvironmentVariables["HASU_TRANSFER"]=if($Scene -eq "transfer"){"webgpu"}elseif($Transport -eq "webgl"){"auto"}else{$Transport}
 if($Scene -in "window","pan"){
@@ -99,7 +107,8 @@ try {
             "Mode $mode $result" | Tee-Object -FilePath $report -Append
         }
     }
-    if(!$process.WaitForExit(360000)){
+    $limitMs=if($AllViews){900000}else{360000}
+    if(!$process.WaitForExit($limitMs)){
         $process.Kill()
         throw "Test timed out. See $work\evidence"
     }
@@ -126,6 +135,11 @@ try {
             Assert-LogCount "Fixed decoration " 4
             Assert-LogCount "Fixed prop test" 1
         }
+        weather {
+            Assert-LogCount "Weather UI [a-z]{2} buttons=10" 4
+            Assert-LogCount "Weather ground " 1
+            Assert-LogCount "Weather checks complete" 1
+        }
         water {Assert-LogCount "fixed=true samples=[1-9]" 7}
         motion {
             Assert-LogCount "Motion tests complete" 1
@@ -133,6 +147,18 @@ try {
             Assert-LogCount "MV pan " 2
             Assert-LogCount "MV zoom " 2
             Assert-LogCount "MV cut " 1
+        }
+        deform {
+            Assert-LogCount "Object MV " 5
+            Assert-LogCount "Temporal input " 10
+            Assert-LogCount "Object motion complete" 1
+            $log -split "\r?\n" | Where-Object {$_ -match "Object MV "}
+        }
+        deform-transfer {
+            Assert-LogCount "Validated object frame " 4
+            Assert-LogCount "Object DXGI " 4
+            Assert-LogCount "Object transfer complete" 1
+            $log -split "\r?\n" | Where-Object {$_ -match "Object DXGI |Verified GPU texture "}
         }
         transfer {
             if($direct){Assert-LogCount "Testing output DXGI" 1}
@@ -160,9 +186,15 @@ try {
                 throw "Missing color, depth or motion-vector comparisons. See $work\evidence"
             }
         }
+        grass {
+            Assert-LogCount "BATCH [^\r\n]+ depth=0 max=[01] " 18
+            Assert-LogCount 'RESULT \{"round"' 16
+            Assert-LogCount "FINISH GRASS" 1
+            $log -split "\r?\n" | Where-Object {$_ -match "RESULT "}
+        }
         spatial {
             Assert-LogCount "Exact foliage mips " 7
-            $expected=if($AllViews){197}else{50}
+            $expected=if($AllViews){206}else{50}
             Assert-LogCount "BATCH [^\r\n]+ depth=0 max=[01] " $expected
             Assert-LogCount "BATCH DONE reduced=\d+ scenes=$expected\b" 1
         }
@@ -186,8 +218,9 @@ try {
             Assert-LogCount "Contribution weather " 3
         }
         walks {
-            Assert-LogCount "Walks complete 49 locations 197 views" 1
+            Assert-LogCount "Walks complete 49 locations 206 views" 1
             Assert-LogCount "Walk OK " 49
+            Assert-LogCount "Market 6 local jumps, one scene" 1
         }
         reload {
             Assert-LogCount "reload while busy" 1

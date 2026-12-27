@@ -14,6 +14,9 @@ async function main(){
  const {destinations,tripImage} = await import(moduleURL("atlas.js"));
  const {chapters} = await import(moduleURL("destinations.js"));
  const {makeLightRig} = await import(moduleURL("lighting.js"));
+ const source=fs.readFileSync(path.join(root,"streets.js"),"utf8");
+ const stops=new Function(source.slice(source.indexOf("function marketStops("),source.indexOf("function marketLocation("))+";return marketStops")();
+ let market;
  const entries=Object.entries(destinations), photos=new Set(), seen=new Set();
  let views=0;
  function checkPhoto(key,view){
@@ -37,8 +40,19 @@ async function main(){
   assert(d.name.length===4&&d.name.every(s=>s.length===2&&s.every(x=>x?.trim())),key+" i18n");
   let scene;
   if(key!=="utatsu"){
-   const bytes=zlib.gunzipSync(fs.readFileSync(path.join(root,key+".bin")));
-   scene=JSON.parse(bytes.subarray(4,4+bytes.readUInt32LE(0)));
+   const linked=key==="hirai"||key==="maki";
+   const file=linked?"omicho":key;
+   if(file==="omicho"&&market)scene=market;
+   else{
+    const bytes=zlib.gunzipSync(fs.readFileSync(path.join(root,file+".bin")));
+    scene=JSON.parse(bytes.subarray(4,4+bytes.readUInt32LE(0)));
+    if(file==="omicho")market=scene;
+   }
+   if(linked){
+    const shop=stops(scene).get(key);
+    assert(shop,"Missing market shop "+key);
+    scene={...scene,...shop};
+   }
    const rig=makeLightRig(scene.lights);
    assert(rig.count>0,key+" missing lights");
    const [x,z,a,,y]=scene.pose;
@@ -57,7 +71,7 @@ async function main(){
   }
  }
  for(const filename of fs.readdirSync(root,{recursive:true})){
-  if(!/\.(js|webp|bin)$/i.test(filename))continue;
+  if(!/\.(js|webp|bin|woff2)$/i.test(filename))continue;
   const name="assets/kanazawa/"+filename.split(path.sep).join("/");
   assert(files.has(name),"Not in resources.json "+name);
   if(name.endsWith(".webp"))assert(photos.has(name),"Unused image "+name);

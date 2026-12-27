@@ -35,6 +35,21 @@ async function checkWalks(){
   require(near(nR(),initial),id+" start");
   const frame=shown;
   await until(()=>outside===t.scene&&ui[230]&&shown>=frame+4);
+  if(id==="omicho"){
+   const arcade=t.scene;
+   for(const [place,shot] of [["maki","grapes"],["hirai","bowl"],["omicho","steps"],["maki","counter"],["hirai","door"],["omicho",""]]){
+    await tripGo(place,shot);
+    require(kanazawa===t&&t.scene===arcade&&t.id===place,"reloaded market "+place);
+    require(near(nR(),shot?t.views[shot]:initial),"wrong shop camera "+place);
+    require(tripHere()===place,"wrong location at "+place+" "+shot);
+    require(t.roof(_t.x,_t.z,_t.y),"missing shop roof "+place);
+    const mark=shown;
+    await until(()=>outside===arcade&&ui[230]&&shown>=mark+4);
+    require(!ui[226],"rebuilt market geometry "+place);
+    require((place==="hirai")===(_t.y>4),"wrong floor at "+place);
+   }
+   log("Market 6 local jumps, one scene");
+  }
   require(ui[229]>0&&ui[229]<=16&&ui[229]<=t.scene.userData.lightRig.count,id+" selection count");
   require(f32[18]>.99,id+" wrong time");
   log("Walk OK "+id+" views="+Object.keys(place.views).length+" lamps="+ui[229]+"/"+t.scene.userData.lightRig.count+" meshes="+Ve.info.memory.geometries+" tex="+Ve.info.memory.textures);

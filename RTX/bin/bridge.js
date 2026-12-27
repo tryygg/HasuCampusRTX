@@ -140,7 +140,7 @@ function warmList(list,world,camera,prepare){
 const identity=new Nt(),clip=new Nt(),planes=new Float64Array(24);
 let ranges={starts:new Int32Array(2048),counts:new Int32Array(2048),n:0};
 function visibleRuns(g){
- const {stride,boxes,pad}=g.userData.runs;
+ const {stride,boxes,pad,offsets}=g.userData.runs;
  const {start,count}=g.drawRange,step=g.index.array.BYTES_PER_ELEMENT;
  let n=ranges.n;
  const capacity=n+boxes.length/6;
@@ -150,12 +150,13 @@ function visibleRuns(g){
   }
  }
  const {starts,counts}=ranges;
- blocks:for(let t=0,i=0;t<boxes.length;t+=6,i+=stride){
+ blocks:for(let t=0,j=0;t<boxes.length;t+=6,j++){
   for(let p=0;p<24;p+=4){
    const a=planes[p],b=planes[p+1],c=planes[p+2];
    if(a*boxes[t+(a<0?0:3)]+b*boxes[t+(b<0?1:4)]+c*boxes[t+(c<0?2:5)]+planes[p+3]<-pad)continue blocks;
   }
-  const bytes=(start+i)*step,length=Math.min(stride,count-i);
+  const i=offsets?offsets[j]:j*stride;
+  const bytes=(start+i)*step,length=offsets?offsets[j+1]-i:Math.min(stride,count-i);
   if(n&&starts[n-1]+counts[n-1]*step===bytes)counts[n-1]+=length;
   else{starts[n]=bytes;counts[n++]=length;}
  }
@@ -386,9 +387,52 @@ function cacheLights(list){
  campusRig=makeNativeRig(raw,16);
  log("Source lamps "+raw.length);
 }
+// Advance optical history on capture, never on RAF or an attempted render.
+// The PBO, WebGPU and VideoFrame paths queue exactly the same two planes.
+let movingScene=false,priorMoving=false,priorLand=0,priorJx=0,priorJy=0;
+let motionWorld=null;
+const protectedAlpha=[],storedMotionEye=new Float32Array(3);
+function holdAlpha(material){
+ // Standard straight-alpha RGB, destination alpha unchanged. This preserves
+ // the visible fish's metadata through both acrylic and transient weather.
+ if(!material?.transparent||material.depthWrite||material.blending!==1||material.premultipliedAlpha)return;
+ protectedAlpha.push(material,material.blendSrcAlpha,material.blendDstAlpha);
+ material.blending=5;material.blendSrcAlpha=200;material.blendDstAlpha=201;
+}
+function holdOverlay(event){holdAlpha(event.child.material);}
+function releaseAlpha(){
+ if(!motionWorld)return;
+ motionWorld.removeEventListener("childadded",holdOverlay);motionWorld=null;
+ for(let i=0;i<protectedAlpha.length;i+=3){
+  const m=protectedAlpha[i];m.blending=1;
+  m.blendSrcAlpha=protectedAlpha[i+1];m.blendDstAlpha=protectedAlpha[i+2];
+ }
+ protectedAlpha.length=0;
+}
+function motion(scene,U,materials){
+ if(!drawing||!shown||(mode<2&&!(test&&verify.deformVectors)))return;
+ const now=U.wxLand.value[3];
+ const previous=prevVP&&Math.abs(now-priorLand)<.5?priorLand:now;
+ const data=U.motionFrame.value;
+ data[0]=W*.5;data[1]=-H*.5;data[2]=previous;data[3]=1;
+ U.motionClip.value.copy(prevVP||viewProjection);
+ movingScene=true;motionWorld=scene;
+ holdAlpha(materials.get("glass"));holdAlpha(materials.get("mist"));
+ scene.addEventListener("childadded",holdOverlay);
+}
 function packDepth(gl,sink){
  if(!depthPass){
-  const shader=Ar("uniform highp sampler2D rawDepth,paint;uniform bool exterior;void main(){ivec2 p=ivec2(gl_FragCoord.xy);highp uint z=uint(round(texelFetch(rawDepth,p,0).r*16777215.));float a=exterior?round(255.*texelFetch(paint,p,0).a):255.;o=vec4(float(z&255u),float((z>>8)&255u),float((z>>16)&255u),a)/255.;}",{rawDepth:se(null),paint:se(null),exterior:se(false)});
+  const shader=Ar(`
+   uniform highp sampler2D rawDepth,paint;
+   uniform bool exterior,moving;
+   void main(){
+    ivec2 p=ivec2(gl_FragCoord.xy);
+    highp uint z=uint(round(texelFetch(rawDepth,p,0).r*16777215.));
+    float tag=exterior?texelFetch(paint,p,0).a:1.;
+    float a=moving&&tag<0.?float((packHalf2x16(vec2(-tag,0.))-1024u)%246u):round(255.*tag);
+    if(moving&&tag>=2.)a=float((packHalf2x16(vec2(tag,0.))-16384u)%123u);
+    o=vec4(float(z&255u),float((z>>8)&255u),float((z>>16)&255u),a)/255.;
+   }`,{rawDepth:se(null),paint:se(null),exterior:se(false),moving:se(false)});
   depthPass=new $n();packCamera=new Uo();packQuad=new Ft(new bn(2,2),shader);packQuad.frustumCulled=false;
   depthPass.add(packQuad);packTarget=new un(W,H,{depthBuffer:false});
  }
@@ -396,6 +440,7 @@ function packDepth(gl,sink){
  packQuad.material.uniforms.rawDepth.value=depthRef;
  packQuad.material.uniforms.paint.value=paintRef||depthRef;
  packQuad.material.uniforms.exterior.value=!!paintRef;
+ packQuad.material.uniforms.moving.value=movingScene;
  const prior=Ve.getRenderTarget();Ve.setRenderTarget(sink?null:packTarget);
  try{
   Ve.render(depthPass,packCamera);
@@ -710,7 +755,9 @@ function capture(vp,jx,jy){
  const build=room?(inside!==sceneRef||insideKey!==id):outside!==sceneRef;
  if(build&&(busy||transfers.length)){pending=true;return;}
  if(build&&!geometry(sceneRef,room)){restoreSurface();return;}
- const cut=history!==id||build||time-last>500||!prevVP||previousEye?.distanceTo(eye)>3;
+ const clock=campusWeather.uniforms.wxLand.value[3];
+ const cut=history!==id||build||time-last>500||!prevVP||previousEye?.distanceTo(eye)>3||
+           (movingScene&&Math.abs(clock-priorLand)>.5);
  if(cut||!prevVP.equals(vp))settle=mode===3?8:18;
  previousEye=lastEye.copy(eye);
  const mask=stage===1?3:stage===2?5:1;
@@ -756,7 +803,14 @@ function capture(vp,jx,jy){
  // translation are zero, so last frame's position cannot move a sky ray.
  const rotation=basis.copy(oe.matrixWorld);rotation.elements.fill(0,12,16);
  f.set(skyMotion.multiplyMatrices(cut?vp:prevVP,rotation).multiply(oe.projectionMatrixInverse).elements,240);
- words[235]=+(test&&verify.motionVectors===true);
+ words[235]=test&&verify.deformVectors?3:+(test&&verify.motionVectors===true);
+ if(movingScene){
+  words[260]=1;words[261]=+(!cut&&priorMoving);
+  f[262]=priorJx;f[263]=priorJy;
+  f.set(storedMotionEye,264);
+  storedMotionEye[0]=eye.x;storedMotionEye[1]=eye.y;storedMotionEye[2]=eye.z;
+ }
+ priorMoving=movingScene;priorLand=clock;priorJx=jx;priorJy=jy;
  if(cut&&test)log("Frame "+id+" eye="+eye.toArray()+" mood="+Array.from(f.slice(16,20))+" lamp="+Array.from(lightData.slice(0,4))+
    " count="+words[229]+" local="+local+" climate="+Array.from(f.slice(208,224),x=>x.toFixed(2)).join());
  history=id;prevVP=lastVP.copy(vp);last=time;
@@ -785,7 +839,7 @@ function draw(render){
  // Texture callbacks arrive in bursts if two frames compete for WebView.
  // Submit one at a time here. D3D12 can still overlap two GPU submissions.
  if(texture.active?busy:transfers.length+(busy&&reader.active?1:0)>=2){pending=true;return;}
- depthRef=sceneRef=paintRef=null;drawing=true;
+ depthRef=sceneRef=paintRef=null;drawing=true;movingScene=false;
  if(test)verify.beforeFrame?.(seq);
  oe.updateMatrixWorld(true);
  const original=projection.copy(oe.projectionMatrix),vp=viewProjection.multiplyMatrices(original,oe.matrixWorldInverse);
@@ -794,7 +848,7 @@ function draw(render){
  oe.projectionMatrix.elements[8]+=jx*2/W;oe.projectionMatrix.elements[9]-=jy*2/H;
  oe.projectionMatrixInverse.copy(oe.projectionMatrix).invert();
  try{render();}
- finally{drawing=false;oe.projectionMatrix.copy(original);oe.projectionMatrixInverse.copy(original).invert();}
+ finally{drawing=false;releaseAlpha();oe.projectionMatrix.copy(original);oe.projectionMatrixInverse.copy(original).invert();}
  try{capture(vp,jx,jy);}catch(e){bridgeError(e);}
 }
 // A restored WebGL context has a new namespace for PBOs, programs and fences.
@@ -927,4 +981,4 @@ if(test){
 }
 send("ready");
 return {draw,size,shadowPass,stageChanged,multiDraw,foliage,warmList,record(scene,depth,paint){if(drawing){sceneRef=scene;depthRef=depth;paintRef=paint;if(texture.active)texture.depth();else reader.depth();}},
- lamps:cacheLights};
+  motion,lamps:cacheLights};

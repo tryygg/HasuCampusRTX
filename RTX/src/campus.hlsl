@@ -23,6 +23,10 @@ cbuffer Params:register(b0){
  uint stridePixels,outputHDR,directOutput,debugView;
  float4 viewRect;
  column_major float4x4 skyToLastClip;
+ uint auditUpload,textureStamp,auditW,auditH;
+ uint movingScene,motionHistory;
+ float2 priorJitter;
+ float4 priorEye;
 };
 #if GPU_INPUT
 Texture2D<uint4> planes:register(t4);
@@ -38,6 +42,8 @@ RWTexture2D<float> depth:register(u1);
 RWTexture2D<float2> velocity:register(u2);
 RWTexture2D<float4> radiance:register(u4);
 RWTexture2D<float4> normalZ:register(u5);
+RWTexture2D<float> movingRange:register(u6);
+RWTexture2D<unorm float> currentBias:register(u7);
 float2 size(){return float2(W,H);}
 int2 bound(int2 p){return clamp(p,int2(0,0),int2(W-1,H-1));}
 uint idx(int2 p){p=bound(p);return ((H-1-p.y)*W+p.x)*4;}
@@ -65,11 +71,24 @@ float3 readColor(int2 p){return linearize(float3(planes.Load(int3(bound(p),0)).r
 uint4 readZ(int2 p){return planes.Load(int3(bound(p)+int2(0,H),0));}
 float zAt(int2 p){uint3 v=readZ(p).rgb;return (v.r|(v.g<<8)|(v.b<<16))/16777215.;}
 uint surfaceAt(int2 p){return readZ(p).a;}
+uint colorAlpha(int2 p){return planes.Load(int3(p,0)).a;}
 #else
 float3 readColor(int2 p){return rgb(src.Load(idx(p)));}
 float zAt(int2 p){return (src.Load(W*H*4+idx(p))&0xffffff)/16777215.;}
 uint surfaceAt(int2 p){return src.Load(W*H*4+idx(p))>>24;}
+uint colorAlpha(int2 p){return src.Load(idx(p))>>24;}
 #endif
+// The tagged material byte carries horizontal motion and one interior bit.
+// The beauty alpha is 255 everywhere except these procedural surfaces.
+bool movingPart(int2 p,uint tag,out uint y){
+ y=255;
+ if(tag<246)y=colorAlpha(p);
+ return (y>=132&&y<255)||(y>=9&&y<132&&tag<123);
+}
+float2 residual(uint x,uint y){
+ float2 v=float2(x%123,y-(y<132?9:132))-61.;
+ return sign(v)*1.5*(exp2(abs(v)*(1./8.5))-1.);
+}
 float3 positionAt(int2 p,float z){
  float2 uv=(float2(p)+.5+jitter.xy)/size();
  float4 a=mul(invVP,float4(uv*float2(2,-2)+float2(-1,1),z*2-1,1));
@@ -272,10 +291,37 @@ void light(uint3 tid:SV_DispatchThreadID){
   prevClip=mul(skyToLastClip,float4(uv*float2(2,-2)+float2(-1,1),0.,1.));
  }else prevClip=mul(prevVP,float4(oldP,1.));
  float2 mv=screen(prevClip)*size()-samplePixel;
+ uint kind=surfaceAt(i);
+ if(movingScene){
+  uint y;
+  bool tracked=movingPart(i,kind,y);
+  bool clipped=false;
+  if(tracked){
+   float2 delta=residual(kind,y);
+   clipped=any(abs(delta)>200.);
+   kind=y<132?225:(kind>=123?201:255);
+   // The residual is already in the previous camera's pixel space.
+   if(!clipped&&!sky)mv+=delta;
+  }
+  float bias=0.;
+  if(motionHistory&&!reset){
+   // Previous texel centres were sampled at their own Halton offset.
+   int2 q=int2(floor(samplePixel+mv-priorJitter));
+   bool valid=prevClip.w>.0001&&all(q>=0)&&all(q<int2(W,H));
+   float range=valid?movingRange[bound(q)]:0.;
+   // Clear newly uncovered backdrop and reject moving silhouettes at a
+   // different depth. Keep ordinary static history and water unchanged.
+   if(tracked){
+    float tolerance=max(.08,.028*range)+.005*jitter.z;
+    float gap=abs(range-distance(p,priorEye.xyz));
+    bias=(clipped||range<=0.)?1.:smoothstep(tolerance,tolerance*2.,gap);
+   }else if(range>0.)bias=1.;
+  }
+  currentBias[i]=bias;
+ }
  velocity[i]=(reset||prevClip.w<=.0001)?0:clamp(mv,-size(),size());
  radiance[i]=float4(0,0,0,0);
  normalZ[i]=float4(0,0,0,min(64000.,dist));
- uint kind=surfaceAt(i);
  // Local walks already shade water with a mirrored scene. Retain its colour
  // and reprojection without smudging reflections with ground AO or snow.
  if(localScene&&kind==163)return;
@@ -390,6 +436,22 @@ void light(uint3 tid:SV_DispatchThreadID){
 [numthreads(8,8,1)]
 void resolve(uint3 tid:SV_DispatchThreadID){
  int2 i=tid.xy;if(i.x>=W||i.y>=H)return;
+ if(movingScene){
+  uint y;
+  bool tracked=movingPart(i,surfaceAt(i),y);
+  // light() finishes all reads before this dispatch replaces history. In
+  // the optional dual-backend comparison, only the second pass commits it.
+  #if !GPU_INPUT
+  if(!auditW)
+  #endif
+  movingRange[i]=tracked?normalZ[i].w:0.;
+  if(debugView==3){
+   float2 xy=velocity[i]*8.+128.;
+   float bits=(tracked?128.:0.)+(currentBias[i]>.5?64.:0.)+(depth[i]>=1.?32.:0.);
+   color[i]=float4(linearize(float3(xy,bits)/255.),1.);
+   return;
+  }
+ }
  if(debugView==2){
   // QA: send unlit linear input through the real FP16 and display pipeline.
   color[i]=float4(readColor(i),1.);

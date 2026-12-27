@@ -9,6 +9,24 @@ WHITE = "fbf4e9"
 MARINE = "24495e"
 
 
+def table_vapour(b, p, radius, height):
+    """Two fine, curved wisps anchored to a hot liquid, at dining scale."""
+    # The oden pot and the smaller dishes share the translucent steam pass.
+    # No random draws here. Moving a bowl cannot re-seed furniture or food.
+    x,y,z=b.xyz(p)
+    phase=(x*.397+z*.731+y*.13)%1.
+    u,v=np.meshgrid(np.linspace(-.5,.5,5),np.linspace(0.,1.,13))
+    with b.at(p):
+        for i in range(2):
+            a=phase*tau+i*1.694
+            with b.at([.28*radius*cos(a),0,.28*radius*sin(a)],a):
+                width=radius*(.44+.69*v)
+                wave=radius*.125*v*np.sin(5.7*v+a)
+                coords=np.stack([u*width+wave,v*height*(.88+i*.166),
+                                 radius*(.195*v*v+.097*np.sin(8*v+a)*v)],axis=-1)
+                b.grid(coords,"fff4dc",65,extra=(phase+i*.417)%1.,group="mist")
+
+
 def bench(b,p,w,h=.436,c="784439",back=.947):
     with b.at(p):
         rectall(b,0,0,w,.482,.014,h-.099,"583732",WOOD)

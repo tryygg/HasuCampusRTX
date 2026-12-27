@@ -44,6 +44,7 @@ struct Renderer {
  UINT64 tick=0,frames=0,evals=0;
  HANDLE eventHandle=nullptr;
  Buffer tex[6],staging,input,output,readback;
+ Buffer movingRange,currentBias;
  struct Scene { Buffer vertices,blas[3],tlas; UINT count=0; } scene[2];
  // Slot zero is the campus. A walk and a campus interior cannot be
  // active together. Slot selection is independent of the shading flags.
@@ -171,10 +172,10 @@ struct Renderer {
   alloc=flights[0].alloc;cmd=flights[0].cmd;
   check(dev->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence)));
   eventHandle=CreateEvent(nullptr,FALSE,FALSE,nullptr);if(!eventHandle)throw std::runtime_error("Cannot create fence event");
-  D3D12_DESCRIPTOR_HEAP_DESC hd={D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,9,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,0};
+  D3D12_DESCRIPTOR_HEAP_DESC hd={D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,11,D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,0};
   check(dev->CreateDescriptorHeap(&hd,IID_PPV_ARGS(&heap)));
   step=dev->GetDescriptorHandleIncrementSize(hd.Type);
-  D3D12_ROOT_PARAMETER p[9]={};
+  D3D12_ROOT_PARAMETER p[10]={};
   p[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_CBV;
   for(UINT j=0;j<3;j++){
    p[j+1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
@@ -182,9 +183,9 @@ struct Renderer {
   }
   p[4].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;p[4].Descriptor.ShaderRegister=3;
   D3D12_DESCRIPTOR_RANGE tables[]={{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,3,0,0,0},{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,2,4,0,0},{D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,3,0,0},
-    {D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,4,0,0}};
-  for(int j=0;j<4;j++){p[j+5].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;p[j+5].DescriptorTable={1,&tables[j]};}
-  D3D12_ROOT_SIGNATURE_DESC sd={9,p};
+    {D3D12_DESCRIPTOR_RANGE_TYPE_SRV,1,4,0,0},{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,2,6,0,0}};
+  for(int j=0;j<5;j++){p[j+5].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;p[j+5].DescriptorTable={1,&tables[j]};}
+  D3D12_ROOT_SIGNATURE_DESC sd={10,p};
   ComPtr<ID3DBlob> blob,errors;check(D3D12SerializeRootSignature(&sd,D3D_ROOT_SIGNATURE_VERSION_1,&blob,&errors));
   check(dev->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&sig)));
   auto shader=[&](const char *file,ComPtr<ID3D12PipelineState>& pipeline){
@@ -312,6 +313,20 @@ struct Renderer {
   if(!index)logline("DXR instances: common="+std::to_string(offsets[1])+" closed="+
     std::to_string(offsets[2]-offsets[1])+" open="+std::to_string(count-offsets[2]));
  }
+ // No extra full-resolution surfaces for campus, rooms, or static walks.
+ // Retire outstanding lists before reusing their shader-visible descriptors.
+ void motionViews(bool enable){
+  auto handle=heap->GetCPUDescriptorHandleForHeapStart();handle.ptr+=9*step;
+  auto view=[&](Buffer& target,DXGI_FORMAT fmt){
+   target.Reset();
+   if(enable)target=resource(w,UAV,D3D12_HEAP_TYPE_DEFAULT,h,fmt);
+   D3D12_UNORDERED_ACCESS_VIEW_DESC desc={};
+   desc.ViewDimension=D3D12_UAV_DIMENSION_TEXTURE2D;desc.Format=fmt;
+   dev->CreateUnorderedAccessView(target.Get(),nullptr,&desc,handle);handle.ptr+=step;
+  };
+  view(movingRange,DXGI_FORMAT_R16_FLOAT);
+  view(currentBias,DXGI_FORMAT_R8_UNORM);
+ }
  void resize(UINT width,UINT height,UINT targetX,UINT targetY,bool sr){
   if(w==width&&h==height&&ow==targetX&&oh==targetY&&sr==bool(dlss)&&direct==surface.enabled)return;
   retire();unmap();
@@ -319,6 +334,7 @@ struct Renderer {
   if(dlss)NVSDK_NGX_D3D12_ReleaseFeature(dlss);
   dlss=nullptr;
   w=width;h=height;ow=targetX;oh=targetY;
+  motionViews(false);
   logline("Render "+std::to_string(w)+"x"+std::to_string(h)+" -> "+std::to_string(ow)+"x"+std::to_string(oh));
   auto handle=heap->GetCPUDescriptorHandleForHeapStart();
   for(UINT i=0;i<6;i++){
@@ -441,6 +457,10 @@ struct Renderer {
   resize(data[0],data[1],data[2],data[3],data[7]!=0);
   auto* header=reinterpret_cast<UINT*>(shared);
   header[232]=pitch;header[233]=direct&&surface.hdr;header[234]=direct;
+  const bool moving=header[260]!=0;
+  if(moving!=bool(currentBias)){
+   retire();motionViews(moving);header[261]=0;
+  }
   const UINT bytes=HEADER+w*h*8;
   if(header[1023]!=bank)throw std::runtime_error("Unexpected input bank");
   auto& slot=flights[active];
@@ -496,6 +516,8 @@ struct Renderer {
     auto image=heap->GetGPUDescriptorHandleForHeapStart();image.ptr+=srvOffset;
     cmd->SetComputeRootDescriptorTable(8,image);
    }
+    auto motion=heap->GetGPUDescriptorHandleForHeapStart();motion.ptr+=9*step;
+    cmd->SetComputeRootDescriptorTable(9,motion);
   };
   bind();
   auto shade=[&](bool gpu){
@@ -512,13 +534,19 @@ struct Renderer {
   }
   shade(!!pair);
   if(compare)audit.record(*this,1);
-  D3D12_RESOURCE_BARRIER readyForResolve[3]={};
+  D3D12_RESOURCE_BARRIER readyForResolve[5]={};
   for(int i=0;i<3;i++)readyForResolve[i].Transition={tex[i].Get(),D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,UAV,READ};
-  cmd->ResourceBarrier(3,readyForResolve);
+  if(moving){
+   readyForResolve[3].Transition={currentBias.Get(),D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,UAV,READ};
+   readyForResolve[4].Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;
+   readyForResolve[4].UAV.pResource=movingRange.Get();
+  }
+  cmd->ResourceBarrier(moving?5:3,readyForResolve);
   if(dlss){
    NVSDK_NGX_D3D12_DLSS_Eval_Params ev={};
    ev.Feature.pInColor=tex[0].Get();ev.Feature.pInOutput=tex[5].Get();
    ev.pInDepth=tex[1].Get();ev.pInMotionVectors=tex[2].Get();
+   if(moving)ev.pInBiasCurrentColorMask=currentBias.Get();
    float* f=(float*)shared;ev.InJitterOffsetX=-f[20];ev.InJitterOffsetY=-f[21];ev.InReset=data[5]!=0;
    ev.InRenderSubrectDimensions={w,h};ev.InMVScaleX=ev.InMVScaleY=1;
    ev.InPreExposure=ev.InExposureScale=1;ev.InFrameTimeDeltaInMsec=f[22];
@@ -529,13 +557,14 @@ struct Renderer {
   }
   cmd->SetPipelineState(present.Get());cmd->Dispatch((ow+7)/8,(oh+7)/8,1);
   // Return the working set to its initial state together.
-  D3D12_RESOURCE_BARRIER finish[6]={};
+  D3D12_RESOURCE_BARRIER finish[7]={};
   UINT n=0;
   auto move=[&](Buffer& b,D3D12_RESOURCE_STATES from,D3D12_RESOURCE_STATES to){
    finish[n++].Transition={b.Get(),D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,from,to};
   };
   if(!pair)move(input,shaderRead,D3D12_RESOURCE_STATE_COPY_DEST);
   if(dlss)move(tex[5],READ,UAV);
+  if(moving)move(currentBias,READ,UAV);
   for(int i=0;i<3;i++)move(tex[i],READ,UAV);
   move(output,UAV,D3D12_RESOURCE_STATE_COPY_SOURCE);
   cmd->ResourceBarrier(n,finish);

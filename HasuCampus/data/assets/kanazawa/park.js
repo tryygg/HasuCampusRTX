@@ -1,11 +1,14 @@
 import {readAsset,installMeshes} from "./jobs.js";
 import {makeLightRig} from "./lighting.js";
 import {climate,weatherShader} from "../climate.js";
+import {attachWeather,groundWeather} from "./weathering.js";
+import {lookoutSound} from "./acoustics.js";
 // Kanazawa. Local +X is right of bearing 242 degrees, +Z points inland.
 // World-space surfaces, shared campus renderer and DXR depth buffer.
 export const common=`
 precision highp float;
 ${weatherShader}
+${groundWeather}
 uniform vec3 sun;
 uniform float dusk,night,dawn,clock;
 float sat(float a){return clamp(a,0.,1.);}
@@ -117,7 +120,10 @@ vec3 atmospheric(vec3 col,vec3 d,float r){
  float span=r-start;
  float sampled=min(span,5350.);
  float taper=mix(245.,116.,wet);
- vec3 wind=vec3(wxWind.x,0.,wxWind.y)*wxLand.w*.57;
+ // Slow basin fog shares a prevailing flow. Multiplying the changing wind
+ // vector by the time since launch made the whole cloud bank jump on long walks.
+ float seconds=wxLand.w;
+ vec3 wind=vec3(.29*seconds+6.*sin(.012*seconds),0.,.14*seconds+5.*sin(.017*seconds));
  float path=0.,level=0.;
  // Stratified front-to-back steps, packed towards the viewer. Sample the
  // same world volume on silhouettes, roofs and terrain even when panning.
@@ -129,7 +135,8 @@ vec3 atmospheric(vec3 col,vec3 d,float r){
    float bed=1.-smoothstep(-122.,88.,p.y);
    vec3 q=(p+wind)*vec3(.00148,.0074,.00148);
    float cells=mistVolume(q)+.34*mistVolume(q*2.79+vec3(17.6,8.93,6.331))-.67;
-   float layers=clamp(.298+.88*bed+cells*(.54+.34*dawn+.39*wet),.113,1.69);
+   float valley=1.-smoothstep(-96.,-20.,p.y);
+   float layers=clamp(.284+.78*bed+(.16+.16*dawn+.10*wet)*valley+cells*(.53+.28*dawn+.31*wet),.113,1.69);
    float stepLength=(b*b-a*a)*sampled*smoothstep(0.,taper,t);
    path+=stepLength*layers;
    level+=stepLength;
@@ -151,10 +158,21 @@ vec3 atmospheric(vec3 col,vec3 d,float r){
  scatter+=vec3(.057,.101,.156)*(rayPhase-.73);
  vec3 sunlit=mix(vec3(.92,.958,.988),vec3(1.,.653,.376),dusk+.5*dawn);
  scatter+=sunlit*min(.39,miePhase*(.023+.015*dusk))*(1.-.8*cover);
- scatter=mix(scatter,vec3(.107,.143,.237),night);
+ scatter=mix(scatter,vec3(.123,.162,.267),night);
  float edge=smoothstep(2600.,11800.,r);
  scatter=mix(scatter,horizon(d),.92*edge);
  return col*extinction+scatter*(1.-extinction);
+}
+// Metres east and north of the lookout, matching the GSI ground mask.
+// These broad pools are art direction, not measured lights or land-use tags.
+vec2 townXY(vec2 p){
+ return vec2(-.46947156*p.x+.88294759*p.y,.88294759*p.x+.46947156*p.y);
+}
+float urbanGlow(vec2 en){
+ float station=length((en-vec2(-2420.,1140.))*vec2(.83,1.08));
+ float musashi=length(en-vec2(-1710.,320.));
+ float korinbo=length((en-vec2(-2160.,-930.))*vec2(1.1,.75));
+ return 1.-smoothstep(152.,613.,min(station,min(musashi,korinbo)));
 }
 void main(){
  vec3 ray=wp-cameraPosition;
@@ -215,11 +233,26 @@ void main(){
  float block=hash(floor(grid)+id*45.);
  albedo*=1.-windowMask*.38;
  albedo*=.938+.117*smoothstep(-124.,-62.,wp.y);
- emit+=vec3(1.,.75,.395)*windowMask*step(.60,block)*(night*1.48+.32*dusk);
- emit+=(.29+.66*id)*vec3(1.,.53,.28)*night*.136*(1.-roof);
+ if(night+dusk>.0){
+  vec2 en=townXY(wp.xz);
+  float district=urbanGlow(en);
+  float street=noise(en*.0078+5.6);
+  float office=clamp(.62*district+.30*step(1.5,rank)+.16*street,0.,1.);
+  float density=mix(.19,.54,office)+.20*(street-.48);
+  float room=step(1.-density,block);
+  // At distance a whole floor may fit inside a pixel. Integrate into a
+  // restrained band rather than letting subpixel rooms blink on every step.
+  float footprint=smoothstep(1550.,4350.,dist);
+  float windowLight=mix(windowMask*room,(1.-roof)*.27*density,footprint*.91);
+  float cool=smoothstep(.46,.94,office*.74+id*.49);
+  vec3 lamp=mix(vec3(1.,.722,.382),vec3(.71,.867,1.),cool);
+  emit+=lamp*windowLight*((1.1+.31*office)*night+.26*dusk);
+  emit+=mix(vec3(.94,.54,.305),vec3(.56,.68,.84),cool)*
+         ((.24+.39*id+.23*street+.44*district)*night*.141*(1.-.84*roof));
+ }
  emit+=vec3(.95,.78,.49)*glint*windowMask*(.36+tw*.55);
  #elif CATEGORY==2
- vec2 coord=vec2(-.46947156*wp.x+.88294759*wp.z,.88294759*wp.x+.46947156*wp.z);
+ vec2 coord=townXY(wp.xz);
  vec2 uv=vec2(coord.x+5650.,3050.-coord.y)/8192.;
  vec4 mask=texture(atlas,uv);
  if(min(uv.x,uv.y)<0.||max(uv.x,uv.y)>1.)mask=vec4(0.);
@@ -236,7 +269,12 @@ void main(){
  albedo=mix(albedo,vec3(.18,.455,.54),water);
  emit+=water*vec3(.229,.248,.252)*(.6+.35*noise(wp.xz*.56+clock*.12))*(1.-night);
  albedo=mix(albedo,vec3(.524,.50,.482),road*.96);
- emit+=road*vec3(1.,.64,.262)*(.08+.35*noise(floor(wp.xz*.115)))*(night+.15*dusk);
+ if(night+dusk>.0){
+   float business=urbanGlow(coord);
+   float spill=.13+.26*noise(wp.xz*.044)+.21*business;
+   emit+=road*vec3(1.,.69,.348)*spill*(night+.12*dusk);
+   emit+=mask.b*vec3(.96,.63,.476)*(.016+.084*business)*night;
+ }
  // Continue the imported footpath over the surveyed slope.
  if(dist<80.&&wp.z>7.){
   float dz=wp.z-10.18;
@@ -271,14 +309,14 @@ void main(){
    col=wxLeaf(col,wp,n.y,night,0.,k==30?1.:.07);
  }else{
    if(k>=16&&k!=18)col=wxGrass(col);
-   col=wxGround(col,wp,n,night,dusk);
+   col=walkGround(col,wp,n,night,dusk);
  }
  #elif CATEGORY==1
- col=wxGround(col,wp,n,night,dusk);
+ col=walkGround(col,wp,n,night,dusk);
  #elif CATEGORY==2
  if(water<.1){
   if(road<.1)col=wxGrass(col);
-  col=wxGround(col,wp,n,night,dusk);
+  col=walkGround(col,wp,n,night,dusk);
  }
  #else
  if(dist<95.&&wxLand.z>.05&&wxNoise(wp.zx*1.17+wp.y*.77)<wxLand.z*.57&&color.g>.226)discard;
@@ -316,6 +354,7 @@ export function createPark({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
   [-.87,.92,-.48,3.8,1.,.492,.104,.84]
  ]);
  scene.userData.lightingUniforms=shared;
+ attachWeather(scene,shared);
  const depth=new De({glslVersion:No,side:Ze,vertexShader:'void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:'out vec4 o;void main(){o=vec4(1.);}'});
  const paint=[0,1,2,3].map(i=>{
   const m=new De({glslVersion:No,side:Ze,defines:{CATEGORY:i},vertexShader:vertex,fragmentShader:fragment,uniforms:shared});
@@ -414,35 +453,21 @@ export function createPark({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
     return nearBox(x*.927+z*.375,z*.927-x*.375,.533,.26);
   }
   function lookout(scene,source){
-
-    const {bytes,meshes}=source;
-    let cursor=source.offset;
-    const take=(T,n)=>{const a=new T(bytes,cursor,n);cursor+=a.byteLength;return a;};
-    for(const {id,name,vertices:N,triangles,lo,hi} of meshes){
-      const coords=take(Uint16Array,3*N),normals=take(Int8Array,3*N),rgb=take(Uint8Array,3*N);
-      const idx=take(N<=65535?Uint16Array:Uint32Array,triangles*3);
-      cursor=(cursor+3)&~3;
-      const positions=new Float32Array(3*N),normal=new Float32Array(3*N);
-      const tone=new Float32Array(4*N);
-      const [dx,dy,dz]=lo.map((a,i)=>(hi[i]-a)/65535);
+    const sound=lookoutSound();
+    scene.userData.sounds=sound.sounds;
+    for(const {id,name,position,normal,parkTone,ix,runs} of source.meshes){
+      if(id===18)sound.path(position);
       const blade=id===20||id===21;
-      const kind=id;
-      for(let i=0,p=0,t=0;i<N;i++,p+=3,t+=4){
-        const u=lo[0]+coords[p]*dx,h=lo[1]+coords[p+1]*dy,v=lo[2]+coords[p+2]*dz;
-        const fall=id===32?3.1:id===31?1.35:id===30?.65:0;
-        positions[p]=u+(id===30?8.75:0);
-        positions[p+1]=h-fall+(id===30?1.43:0);
-        positions[p+2]=v+(id===30?5.15:0);
-        normal[p]=normals[p]/127;
-        normal[p+1]=normals[p+1]/127;normal[p+2]=normals[p+2]/127;
-        tone[t]=rgb[p]/210;tone[t+1]=rgb[p+1]/210;tone[t+2]=rgb[p+2]/210;tone[t+3]=kind;
-
-      }
       const g=new Geometry();
-      for(const [key,a,stride] of [['position',positions,3],['normal',normal,3],['parkTone',tone,4]])
+      for(const [key,a,stride] of [['position',position,3],['normal',normal,3],['parkTone',parkTone,4]])
         g.setAttribute(key,new Attribute(a,stride));
-      // Own each index array so the inflated source can be released.
-      g.setIndex(new Attribute(idx.slice(),1));
+      g.setIndex(new Attribute(ix,1));
+      g.setDrawRange(0,ix.length);
+      if(runs)g.userData.runs=runs;
+      if(blade){
+        g.computeBoundingSphere();
+        g.boundingSphere.radius+=.10;
+      }
       const mesh=new Mesh(g,paint[0]);
       mesh.name='utatsu-'+id+'-'+name;
       mesh.userData.always=true;
@@ -461,7 +486,6 @@ export function createPark({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
         }
       }
     }
-    if(cursor!==bytes.byteLength)throw Error("Invalid Utatsu mesh size");
     // Carry the open ends of the source path into the grove behind the lookout.
     const p=[],ix=[];
     function trail(left,right,cL,cR,dL,dR){
@@ -477,6 +501,7 @@ export function createPark({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
     }
     trail([-3.56,4.36],[-2.94,5.32],[-7.85,6.91],[-6.43,7.34],[-11.8,9.06],[-10.96,10.65]);
     trail([4.55,2.85],[4.34,3.18],[6.1,4.68],[5.14,5.26],[7.25,9.92],[6.01,10.64]);
+    sound.path(p,ix);
     const trailGeo=new Geometry();
     trailGeo.setAttribute("position",new Attribute(new Float32Array(p),3));
     const tints=Array.from({length:p.length/3},()=>[.48,.22,.22,18]).flat();
@@ -507,13 +532,11 @@ export function createPark({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
      });
      return;
     }
-    const buffer=await read(name);
     if(name==="lookout.bin"){
-     const len=new DataView(buffer).getUint32(0,true);
-     const head=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,4,len)));
-     curb=head.curb;
-     lookout(scene,{bytes:buffer,offset:4+len,meshes:head.meshes});return;
+     const source=await readAsset(base(name),"lookout",name,fastDraw);
+     curb=source.curb;lookout(scene,source);return;
     }
+    const buffer=await read(name);
     if(buffer.byteLength!==4096*4096*4)throw Error("Missing land cover");
     const map=new hn(new Uint8Array(buffer),4096,4096);
     map.minFilter=map.magFilter=pe;map.needsUpdate=true;

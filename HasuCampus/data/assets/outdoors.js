@@ -66,11 +66,13 @@ function trail(DataTex,linear){
 // Read it only when entering a new 8 m cell or changing the stage.
 function shelter(Mesh,Geometry,Attr,Material,No,Ze,uniforms){
  const size=768,raw=new Uint8Array(size*size*4);
+ const runoff=uni(0);
  const points=[],v=[],ix=[];
  let ox=0,oz=0,world=null,mask;
  const height=(i,j)=>{const a=(i+j*size)*4;return 159.9-(raw[a]*256+raw[a+1])*319.9/65535};
  function read(r,target,x,z,scene){
    world=scene.uuid;ox=x;oz=z;points.length=0;
+   runoff.value=scene.userData.walkExposure?1:0;
    r.readRenderTargetPixels(target,0,0,size,size,raw);
    for(let j=7;j<size-7;j+=2)for(let i=7;i<size-7;i+=2){
      const h=height(i,j);
@@ -111,26 +113,52 @@ function shelter(Mesh,Geometry,Attr,Material,No,Ze,uniforms){
    let a=i*4;ix.push(a,a+1,a+2,a,a+2,a+3)
   }
   g.setIndex(ix);g.setAttribute('head',new Attr(new Float32Array(4096*16),4));g.setAttribute('position',new Attr(new Float32Array(v),3));
-  const m=new Material({glslVersion:No,side:Ze,transparent:true,depthWrite:false,forceSinglePass:true,uniforms,
+  const m=new Material({glslVersion:No,side:Ze,transparent:true,depthWrite:false,forceSinglePass:true,uniforms:{...uniforms,runoff},
    vertexShader:`
     uniform vec4 wxAir,wxLand,wxWind;
-    in vec4 head;out vec2 q;out float a;
+    uniform float runoff;
+    in vec4 head;out vec2 q;out float a;flat out float impact;
     void main(){
      float seed=fract(sin(dot(floor(head.xz*42.),vec2(54.838,4.798)))*173.6);
      float age=fract(wxLand.w*(.68+seed*.5)+seed*83.);
 
      float h=head.y-head.w;
      float t=age*sqrt(.205*h)*1.31;
+     impact=-1.;
+     if(runoff>.5){
+      // The end of the same drop becomes a short fan at the gutter's foot.
+      // Fall duration follows the measured eave height. No extra draw pass.
+      float flight=sqrt(h/4.89);
+      float period=flight+.19+(.13+.5*seed)*(1.47-wxAir.z);
+      t=fract(wxLand.w/period+seed*83.)*period;
+      impact=(t-flight)/.158;
+      t=min(t,flight);
+     }
      float drop=t*t*4.89;
      vec3 wp=head.xyz+vec3(wxWind.x,-1.,wxWind.y)*vec3(.083*t*t,drop,.083*t*t);
      q=position.xy;
-     a=wxAir.z*(1.-smoothstep(9.,23.,length(wp-cameraPosition)))*(1.-smoothstep(h-.015,h,drop));
-     wp+=transpose(mat3(viewMatrix))*vec3(q.x*.009,0.,0.);
-     wp.y+=q.y*(.02+t*.095);
+     a=wxAir.z*(1.-smoothstep(9.,23.,length(wp-cameraPosition)));
+     if(impact>=0.){
+      float s=min(1.,impact),spread=.024+s*(.076+seed*.045);
+      float arc=s*(1.-s)*.148;
+      a*=.73*(1.-s)*(1.-smoothstep(.04,.38,wxLand.x));
+      wp+=transpose(mat3(viewMatrix))*vec3(q.x*spread,0.,0.);
+      wp.y=head.w+.008+arc+(q.y+1.)*(.012+.39*arc);
+     }else{
+      a*=1.-smoothstep(h-.015,h,drop);
+      wp+=transpose(mat3(viewMatrix))*vec3(q.x*.009,0.,0.);
+      wp.y+=q.y*(.02+t*.095);
+     }
      gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);
     }`,
-   fragmentShader:`in vec2 q;in float a;uniform float dim;out vec4 o;
-    void main(){float w=a*(1.-smoothstep(.06,1.,length(q)));if(w<.01)discard;
+   fragmentShader:`in vec2 q;in float a;flat in float impact;uniform float dim;out vec4 o;
+    void main(){
+     float d=length(q);
+     if(impact>=0.){
+      vec2 p=vec2(abs(q.x)-.59,q.y+.15-.22*q.x);
+      d=min(length(p*vec2(3.23,1.45)),length((q-vec2(.08,.5))*vec2(6.,2.25)));
+     }
+     float w=a*(1.-smoothstep(.06,1.,d));if(w<.01)discard;
      o=vec4(vec3(.745,.865,1.)*(1.-.47*dim),w*.74);}`});
   const o=new Mesh(g,m);o.name='Water falling off eaves';o.userData.noShadow=true;o.renderOrder=900;o.frustumCulled=false;return o
  }
@@ -229,7 +257,7 @@ export function createOutdoors(D){
        forward=0;side=-side;
        const snow=soil[0]>.289&&!weather.roof&&!v.covered;
        if(snow)tracks.stamp(p.x,p.y,p.z,dx/d,dz/d,side,seconds);
-       if(away||!v.hasStride)sound.step(snow,run,false);
+       if(away||!v.hasStride)sound.step(snow,run,false,p);
      }
     }
    }

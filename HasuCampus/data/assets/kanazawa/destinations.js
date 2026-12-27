@@ -19,6 +19,12 @@ export const destinations={
   pot:{"name":["热锅","熱鍋","おでん鍋","Oden pot"],"fov":33},
   seafood:{"name":["鲜鱼摊","鮮魚攤","鮮魚店","Fish counter"]},
   neko:{"name":["招财猫","招財貓","招き猫","Lucky cat"]},
+  emza:{"name":["市场入口","市場入口","エムザ口","M'za entrance"]},
+  naka:{"name":["中通街","中通街","中通り","Naka-dori"]},
+  yamaka:{"name":["Yamaka 水产","Yamaka 水產","ヤマカ水産","Yamaka seafood"]},
+  steps:{"name":["通往二楼","通往二樓","二階への階段","Stairs to the second floor"]},
+  gallery:{"name":["二楼食街","二樓食街","二階の飲食店街","Restaurant floor"]},
+  denbei:{"name":["近江屋传兵卫","近江屋傳兵衛","近江屋伝兵衛","Omiya Denbei"]},
  }},
  kazuemachi:{name:[["主计町茶屋街","浅野川与暗坂"],["主計町茶屋街","淺野川與暗坂"],["主計町茶屋街","浅野川と暗がり坂"],["Kazuemachi","Asano River and old lanes"]],views:{
   river:{"name":["浅野川畔","淺野川畔","浅野川沿い","Riverside"],"cover":true},
@@ -82,9 +88,12 @@ export const destinations={
   door:{"name":["店门","店門","入口","Entrance"]},
   bowl:{"name":["金枪鱼丼","鮪魚丼","まぐろ丼","Tuna bowl"],"fov":24},
   display:{"name":["样品柜","樣品櫃","食品見本","Display"]},
+  hall:{"name":["从店里看出去","從店裡看出去","店内から入口へ","Inside the restaurant"]},
  }},
  maki:{name:[["牧果实店","近江町的时令水果"],["牧果實店","近江町的時令水果"],["牧果実店","近江町の旬の果物"],["Maki Fruit Shop","Seasonal fruit"]],views:{
   grapes:{"name":["水果杯","水果杯","カットフルーツ","Fruit cups"],"fov":33},
+  counter:{"name":["水果柜台","水果櫃檯","果実の売り場","Fruit counter"]},
+  fruit:{"name":["时令果篮","時令果籃","季節の果物","Seasonal fruit"]},
   market:{"name":["市场走廊","市場走廊","市場の通路","Market lane"]},
  }},
  nishi:{name:[["西茶屋街","忍者武器馆与甘纳豆"],["西茶屋街","忍者武器館與甘納豆"],["にし茶屋街","忍者武器と甘納豆"],["Nishi Chaya","Ninja museum and sweets"]],views:{

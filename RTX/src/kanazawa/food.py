@@ -421,6 +421,7 @@ def ramen_vegetables(b,rng):
 def broth(b,p,ramen=False,i=0):
     with b.at(p):
         don(b,O,.132,.096,"f8f2ec" if ramen else "3d2d26",False)
+        table_vapour(b,[0,.092 if ramen else .083,0],.118,.277 if ramen else .223)
         if ramen:
             rng=detail_rng(b,"noodles")
             for y,r in [(.093,.132),(.062,.115),(.029,.083)]:

@@ -32,7 +32,7 @@ function difference(first,second){
  }
  return {color,depth,max};
 }
-function pair(name){
+function pair(name,select){
  const draw=campusRTX.multiDraw,now=performance.now;
  const old=Ve.render,gl=Ve.getContext();
  if(!a||a.length!==2*W*H){
@@ -42,7 +42,8 @@ function pair(name){
  function render(target,enabled){
   const bytes=new Uint8Array(target.buffer);
   const probe={record(scene,z,mask){depthRef=z;paintRef=mask;}};
-  campusRTX.multiDraw=enabled?draw:()=>false;
+  if(select)select(enabled);
+  campusRTX.multiDraw=(enabled||select)?draw:()=>false;
   kanazawa.changeTime(kanazawa.time);
   calls=tris=0;
   kanazawa.withSun(Wt,()=>kanazawa.render(probe));
@@ -74,6 +75,7 @@ async function testRanges(){
  await until(()=>co.show&&Ve&&!document.getElementById("loading")&&mode&&shown>4);
  verify.started=true;
  campusWeather.choose("cycle",false);
+ if(typeof testGrass==="function")return testGrass();
  let reduced=0;
  if(mipCount!==7)throw Error("Missing foliage checks");
  const rows=[

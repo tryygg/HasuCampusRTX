@@ -29,7 +29,7 @@ function pump(){
   let worker=idle.pop();
   if(!worker){
    try{
-    source??=URL.createObjectURL(new Blob([compute.toString(),"\n(",install.toString(),")();"],{type:"text/javascript"}));
+    source??=URL.createObjectURL(new Blob([grassRuns.toString(),"\n",compute.toString(),"\n(",install.toString(),")();"],{type:"text/javascript"}));
     worker=new Worker(source,{name:"Hasu assets"});live++;
    }catch{disabled=true;continue;}
   }
@@ -73,6 +73,49 @@ export async function readAsset(url,kind,id,batch){
  }
  const task=await get();
  return processAsset(task,[task.compressed],get);
+}
+
+// Opaque, wind-bent grass only. A cell owns whole triangles, including every
+// tip reaching into the neighbouring cell. The 10 cm allowance exceeds the
+// greatest displacement of a blade under the storm preset. No LOD or cutoff.
+export function grassRuns(p,src,cell=2){
+ if(!(cell>0&&Number.isFinite(cell))||src.length%3)throw Error("Invalid verge grid");
+ let x0=Infinity,z0=Infinity,x1=-Infinity,z1=-Infinity;
+ for(let i=0;i<p.length;i+=3){
+  x0=Math.min(x0,p[i]);x1=Math.max(x1,p[i]);
+  z0=Math.min(z0,p[i+2]);z1=Math.max(z1,p[i+2]);
+ }
+ const nz=Math.floor((z1-z0)/cell)+1,n=(Math.floor((x1-x0)/cell)+1)*nz;
+ if(!Number.isSafeInteger(n)||n<1||n>65535)throw Error("Invalid verge extent");
+ const bucket=new Uint16Array(src.length/3),head=new Uint32Array(n);
+ const bb=new Float32Array(n*6);
+ for(let i=0;i<n;i++)bb.set([Infinity,Infinity,Infinity,-Infinity,-Infinity,-Infinity],6*i);
+ for(let i=0,t=0;i<src.length;i+=3,t++){
+  const a=3*src[i],b=3*src[i+1],c=3*src[i+2];
+  const x=(p[a]+p[b]+p[c])/3,z=(p[a+2]+p[b+2]+p[c+2])/3;
+  const key=Math.floor((x-x0)/cell)*nz+Math.floor((z-z0)/cell);
+  bucket[t]=key;head[key]+=3;
+  for(let j=0;j<3;j++){
+   const h=6*key+j;
+   bb[h]=Math.min(bb[h],p[a+j],p[b+j],p[c+j]);
+   bb[h+3]=Math.max(bb[h+3],p[a+j],p[b+j],p[c+j]);
+  }
+ }
+ const count=head.reduce((sum,v)=>sum+(v>0),0);
+ const boxes=new Float32Array(count*6),offsets=new Uint32Array(count+1);
+ for(let i=0,j=0,at=0;i<n;i++){
+  const size=head[i];
+  if(!size)continue;
+  boxes.set(bb.subarray(i*6,i*6+6),j*6);
+  head[i]=at;offsets[j++]=at;at+=size;
+ }
+ offsets[count]=src.length;
+ const ix=new src.constructor(src.length);
+ for(let i=0,t=0;i<src.length;i+=3,t++){
+  const key=bucket[t],j=head[key];head[key]+=3;
+  ix[j]=src[i];ix[j+1]=src[i+1];ix[j+2]=src[i+2];
+ }
+ return {ix,runs:{boxes,offsets,pad:.10}};
 }
 
 async function compute(task){
@@ -140,6 +183,29 @@ async function compute(task){
   const ix=take(small?Uint16Array:Uint32Array,count);
   offset=(offset+3)&~3;
   return ix;
+ }
+ if(task.kind==="lookout"){
+  // Decode the Blender lookout in the same background job as decompression.
+  const meshes=[];
+  for(const {id,name,vertices:n,triangles,lo,hi} of meta.meshes){
+   const v=take(Uint16Array,n*3),ns=take(Int8Array,n*3),rgb=take(Uint8Array,n*3);
+   const original=take(n<=65535?Uint16Array:Uint32Array,triangles*3);
+   offset=(offset+3)&~3;
+   const position=new Float32Array(n*3),normal=new Float32Array(n*3),parkTone=new Float32Array(n*4);
+   const delta=lo.map((x,k)=>(hi[k]-x)/65535);
+   const fall=id===32?3.1:id===31?1.35:id===30?.65:0;
+   for(let i=0,j=0,t=0;i<n;i++,j+=3,t+=4){
+    position[j]=lo[0]+v[j]*delta[0]+(id===30?8.75:0);
+    position[j+1]=lo[1]+v[j+1]*delta[1]-fall+(id===30?1.43:0);
+    position[j+2]=lo[2]+v[j+2]*delta[2]+(id===30?5.15:0);
+    normal[j]=ns[j]/127;normal[j+1]=ns[j+1]/127;normal[j+2]=ns[j+2]/127;
+    parkTone[t]=rgb[j]/210;parkTone[t+1]=rgb[j+1]/210;parkTone[t+2]=rgb[j+2]/210;parkTone[t+3]=id;
+   }
+   const ranges=task.batch&&(id===20||id===21)?grassRuns(position,original):{ix:original.slice()};
+   meshes.push({id,name,position,normal,parkTone,...ranges});
+  }
+  if(offset!==bytes.byteLength)throw Error("Invalid Utatsu mesh size");
+  return {curb:meta.curb,meshes};
  }
  if(task.kind==="walk"){
   if(meta.key!==task.id)throw Error("Invalid walk "+task.id);

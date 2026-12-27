@@ -767,7 +767,7 @@ def _front_linen(b,w,d,h,title,wood,color,opening,glass,caption):
     # player capsule. The hanging rod is carried by two brackets on the head.
     shopfront(b,w,d,h,title,wood,None,opening,glass=glass,lantern=False)
     with b.at([0,0,d*.5]):
-        noren(b,[0,2.401,.229],opening+.096,.373,color,title,5,letter="433434" if b.key=="koya" else IVORY,breeze=.39)
+        noren(b,[0,2.401,.229],opening+.096,.373,color,title.center(5, "　"),5,letter="433434" if b.key=="koya" else IVORY,breeze=.39)
         for s in TWO:
             x=s*(opening*.5+.076)
             b.beam([x,2.314,.066],[x,2.407,.235],.039,.041,wood,WOOD,up=X,bevel=.005)

@@ -10,39 +10,37 @@ out vec4 al;
 out vec2 f;
 uniform vec4 wxWind,wxLand,wxSeason,wxAir;
 uniform int inkLayer;
-void main(){
- vec3 p=position;float time=wxLand.w;int k=int(ink.a*255.+.5);
- float phase=dot(p.xz,vec2(.291,.246));
- #ifdef FLORA
-   float breeze=detail.x*mix(.85,1.38,smoothstep(2.,8.,p.y));
-   float wave=sin(time*1.2-phase)*.083+sin(2.08*time+phase*2.13+p.y)*.052;
-   p.xz+=wxWind.xy*breeze*(.073+wave);
-   p.y+=.018*wxWind.z*breeze*sin(time*2.07+phase*2.+p.y);
- #else
- if(inkLayer==1){
-   p.xz+=wxWind.xy*detail.x*(.033+.039*sin(time*1.2-phase))*((k==74||k==32)?3.48:1.0);
- }else if(inkLayer==3){
-   float wave=sin(time*1.76+phase+uv.x*1.6)+.43*cos(time*2.71+p.y*5.+phase-uv.x*3.);
-   p.xz+=wxWind.xy*detail.x*(.055+.059*wave);
-   p.y+=detail.x*detail.x*(.014+.013*wave)*wxWind.z;
+#ifdef NOREN
+// Attributes exist only on existing cloth meshes. Two imprints accommodate
+// vertical subtitles and the pale/dark brush lettering in Higashi.
+in vec3 hems,mark0,mark1,glyph0,glyph1;
+out vec4 panel0,panel1;
+flat out vec3 ink0,ink1;
+void transferInk(vec3 mark,vec3 glyph,out vec4 patchUV,out vec3 pigment){
+ vec2 extent=vec2(mod(glyph.z,4096.),floor(glyph.z/4096.));
+ patchUV=vec4(glyph.xy+mark.xy*extent/4096.,mark.xy);
+ pigment=mod(floor(mark.z/vec3(65536.,256.,1.)),256.)/255.;
+}
+#endif
+
+#ifdef TRACK_MOTION
+uniform vec4 motionFrame;
+out vec4 priorPart;
+#endif
+#ifndef FLORA
+void animatePart(inout vec3 p,inout vec3 axis,float time,int k){
+ #ifdef RIDE
+ // The carousel uses the painted material indices. Other rides use 104–111.
+ if(k<95){
+   float a=.225*time;
+   mat2 spin=mat2(cos(a),-sin(a),sin(a),cos(a));
+   vec2 hub=vec2(1.,-55.);
+   p.xz=hub+spin*(p.xz-hub);
+   axis.xz=spin*axis.xz;
+   float stroke=floor(detail.x*255.+.5);
+   if(stroke>0.)p.y+=.169*sin(time*1.61+(stroke-1.)*.392699082);
  }
  #endif
- if(k==65){
-   p.z+=uv.y*(.041*cos(time*1.465+detail.x*42.+uv.y*4.)+.038*sin(time*1.8+p.x*3.2+uv.y*6.));
-   p.x+=uv.y*.049*sin(time*1.22+detail.x*16.+uv.y*2.71);
- }
- if(k==55){p.y+=.081*detail.x*sin(p.x*11.+time*6.3+p.y*5.73);p.x+=.027*detail.x*cos(time*5.3+16.*p.y+p.z*12.);}
- if(k==87){
-   // The top end of the cord is fixed. The paper strip and clapper drift together.
-   float phase2=uv.x*19.71, t=detail.x;
-   float swing=.187*sin(3.54*time+phase2)+.106*sin(1.27*time-phase2);
-   float weight=smoothstep(.09,.9,t)*.064+t*.048;
-   p.x+=weight*(.39*wxWind.x+1.24*swing);
-   p.z+=weight*(.37*wxWind.y+.38*sin(2.39*time+phase2));
-   p.y+=weight*.3*(swing*swing+.17);
- }
- al=ink;wp=p;nrm=normal;stMap=uv;f=detail;
- #ifndef FLORA
  // Notojima. UV carries each animal's signed turning radius and starting phase.
  // In the stored mesh the nose is +X. Bend before the rigid path transform.
  if(k>=95&&k<=98){
@@ -81,8 +79,7 @@ void main(){
      float descend=smoothstep(1.83,3.14,abs((pool+orbit*vec2(s,c)).y-13.));
      p.y-=descend*(.78+.227*sin(seed*4.+angle));
    }
-   nrm.xz=heading*nrm.xz;
-   wp=p;
+   axis.xz=heading*axis.xz;
  }
  if(k==101){
    float beat=time*1.721+detail.x*6.283185;
@@ -97,7 +94,6 @@ void main(){
      p.y+=.056*cos(beat*.82)+.016*sin(beat-p.y);
      p.z+=.023*cos(beat+p.y*2.);
    }
-   wp=p;
  }
  if(k>=104 && k<=111){
     float a=0.;
@@ -112,9 +108,9 @@ void main(){
           float phaseG=floor(detail.x*255.+.5)*.31415926536;
           local=24.2*vec2(cos(phaseG),sin(phaseG));
        }else{
-          vec2 localN=vec2(dot(nrm,dir),nrm.y);
+          vec2 localN=vec2(dot(axis,dir),axis.y);
           vec2 dn=spin*localN-localN;
-          nrm+=dn.x*dir+vec3(0.,dn.y,0.);
+          axis+=dn.x*dir+vec3(0.,dn.y,0.);
        }
        vec2 dp=spin*local-local;
        p+=dp.x*dir+vec3(0.,dp.y,0.);
@@ -131,10 +127,8 @@ void main(){
        a=time*(k==110?.34:-.247);
        mat2 yaw=mat2(cos(a),-sin(a),sin(a),cos(a));
        p.xz=pivot+yaw*(p.xz-pivot);
-       nrm.xz=yaw*nrm.xz;
+       axis.xz=yaw*axis.xz;
     }
-    al.a=(k==106?45.:k==105?22.:7.)/255.;
-    wp=p;
  }
 // Only carved wheels, the bob, light and fishing floats carry these tags.
  if(k>=112&&k<=114){
@@ -142,17 +136,94 @@ void main(){
     float turn=k==112?-.41*time:k==113?.615*time:.394*sin(3.46*time);
     mat2 spin=mat2(cos(turn),sin(turn),-sin(turn),cos(turn));
     p.xy=axle+spin*(p.xy-axle);
-    nrm.xy=spin*normal.xy;
+    axis.xy=spin*normal.xy;
  }else if(k==115){
     float turn=.5235987756*time;
     mat2 spin=mat2(cos(turn),sin(turn),-sin(turn),cos(turn));
     p.xz=vec2(-111.5,109.5)+spin*(p.xz-vec2(-111.5,109.5));
-    nrm.xz=spin*normal.xz;
+    axis.xz=spin*normal.xz;
  }else if(k==116){
     float phase=dot(p.xz,vec2(.756,.474));
     p.y+=.044*sin(phase+1.74*time)+.021*sin(phase*1.627-2.21*time);
  }
+ // Turbines on the crest opposite the bay. The rotor has its own fixed hub.
+ if(k==118&&detail.x>.96){
+   float a=time*.857+.011*uv.x;
+   mat2 spin=mat2(cos(a),sin(a),-sin(a),cos(a));
+   p.xy=uv+spin*(position.xy-uv);axis.xy=spin*normal.xy;
+ }
+}
+#endif
+void main(){
+ vec3 p=position;float time=wxLand.w;int k=int(ink.a*255.+.5);
+ float phase=dot(p.xz,vec2(.291,.246));
+ #ifdef FLORA
+   float breeze=detail.x*mix(.85,1.38,smoothstep(2.,8.,p.y));
+   float wave=sin(time*1.2-phase)*.083+sin(2.08*time+phase*2.13+p.y)*.052;
+   p.xz+=wxWind.xy*breeze*(.073+wave);
+   p.y+=.018*wxWind.z*breeze*sin(time*2.07+phase*2.+p.y);
+ #else
+ if(inkLayer==1){
+   p.xz+=wxWind.xy*detail.x*(.033+.039*sin(time*1.2-phase))*((k==74||k==32)?3.48:1.0);
+ }else if(inkLayer==3){
+   #ifdef NOREN
+   transferInk(mark0,glyph0,panel0,ink0);
+   transferInk(mark1,glyph1,panel1,ink1);
+   // Compute pressure on the panel, not a translation of the whole curtain.
+   // The upper sleeve stays on the pole. The sewn hems share the same field.
+   float t=clamp(hems.z,0.,1.),exposure=detail.x/max(.01,t);
+   float speed=max(wxWind.z,0.)/(1.+.27*max(wxWind.z,0.));
+   vec2 wind=wxWind.xy/(1.+.27*max(wxWind.z,0.));
+   float pulse=sin(time*1.63-3.87*phase-.82*t);
+   float curl=sin(time*2.57+dot(p.xz,vec2(3.13,-2.96))-.74*t);
+   float bend=.78*dot(wind,hems.xy)+speed*(.39*pulse+.19*curl);
+   float lengthScale=mix(.045,.094,smoothstep(.038,.626,exposure));
+   float drift=lengthScale*t*(.21+.79*t)*clamp(bend,-.306,.897);
+   // The same cross breeze reaches both edges of adjacent panels. Keep
+   // lateral motion below 24 mm, including head-on views of the shop.
+   vec2 along=wind-hems.xy*dot(wind,hems.xy);
+   float pull=.61+.68*sin(1.85*time-1.83*phase-.34*t);
+   vec2 sweep=along*t*t*pull*(.011+.259*lengthScale);
+   sweep/=max(1.,length(sweep)*42.);
+   p.xz+=hems.xy*drift+sweep;
+   p.y+=.89*(drift*drift+dot(sweep,sweep));
+   #endif
+ }
+ #endif
+ if(k==65){
+   p.z+=uv.y*(.041*cos(time*1.465+detail.x*42.+uv.y*4.)+.038*sin(time*1.8+p.x*3.2+uv.y*6.));
+   p.x+=uv.y*.049*sin(time*1.22+detail.x*16.+uv.y*2.71);
+ }
+ if(k==55){p.y+=.081*detail.x*sin(p.x*11.+time*6.3+p.y*5.73);p.x+=.027*detail.x*cos(time*5.3+16.*p.y+p.z*12.);}
+ if(k==87){
+   // The top end of the cord is fixed. The paper strip and clapper drift together.
+   float phase2=uv.x*19.71, t=detail.x;
+   float swing=.187*sin(3.54*time+phase2)+.106*sin(1.27*time-phase2);
+   float weight=smoothstep(.09,.9,t)*.064+t*.048;
+   p.x+=weight*(.39*wxWind.x+1.24*swing);
+   p.z+=weight*(.37*wxWind.y+.38*sin(2.39*time+phase2));
+   p.y+=weight*.3*(swing*swing+.17);
+ }
+ al=ink;wp=p;nrm=normal;stMap=uv;f=detail;
+ #ifndef FLORA
+ animatePart(p,nrm,time,k);
+ if(k>=104&&k<=111)al.a=(k==106?45.:k==105?22.:7.)/255.;
  wp=p;
+ #ifdef TRACK_MOTION
+   // Interpolate the old position with the current triangle's barycentrics.
+   // This tracks individual fins and tails even when the camera also turns.
+   priorPart=vec4(0.);
+   #ifdef RIDE
+     bool moving=true;
+   #else
+     bool moving=(k>=95&&k<=98)||(k>=112&&k<=116)||(k==118&&detail.x>.96);
+   #endif
+   if(moving&&motionFrame.w>.5){
+     vec3 old=position,axis=normal;
+     animatePart(old,axis,motionFrame.z,k);
+     priorPart=vec4(old,1.);
+   }
+ #endif
  // Masuhogaura. Distances perpendicular to the measured coast are in metres.
  if(k==117){
    float s=uv.x,z=p.z;
@@ -168,12 +239,6 @@ void main(){
    float dz=a*(.052+.11*cos(.247*z+.399*time)-.043*sin(.069*z-.13*time))*
       (cos(pa)+.416*cos(2.*pa-.64))+.046*(-.097+.075*cos(z*.163))*cos(pb)+.0033*cos(pc);
    nrm=normalize(vec3(.763*dx*keep,1.,-.763*dz*keep));
- }
- // Turbines on the crest opposite the bay. The rotor has its own fixed hub.
- if(k==118&&detail.x>.96){
-   float a=time*.857+.011*uv.x;
-   mat2 spin=mat2(cos(a),sin(a),-sin(a),cos(a));
-   p.xy=uv+spin*(position.xy-uv);wp=p;nrm.xy=spin*normal.xy;
  }
  #endif
  gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
@@ -232,6 +297,29 @@ uniform vec3 roomLight;
 uniform float reflectPass,waterY,shadowSize,localMist,sceneMode;
 uniform vec3 waterTint;
 out vec4 o;
+#ifdef NOREN
+in vec4 panel0,panel1;
+flat in vec3 ink0,ink1;
+vec4 dyed(vec4 cloth,vec4 mark,vec3 pigment){
+ vec2 dx=dFdx(mark.xy),dy=dFdy(mark.xy);
+ if(any(lessThanEqual(mark.zw,vec2(0.)))||any(greaterThanEqual(mark.zw,vec2(1.))))return cloth;
+ float coverage=textureGrad(lettering,mark.xy,dx,dy).a;
+ return mix(cloth,vec4(pigment,1.),smoothstep(.22,.64,coverage));
+}
+#endif
+uniform highp sampler2D tableContact;
+uniform vec4 tableAreas[2],tableCoords[2];
+float supportShadow(vec3 p){
+ for(int i=0;i<2;i++){
+  vec4 region=tableAreas[i],coord=tableCoords[i];
+  if(coord.x<=0.)break;
+  if(any(lessThan(p.xz,region.xy))||any(greaterThan(p.xz,region.zw)))continue;
+  vec3 sampleInk=textureLod(tableContact,p.xz*coord.xy+coord.zw,0.).rgb;
+  float level=dot(sampleInk.rg,vec2(256.,1.))*(255./2048.)-8.;
+  return sampleInk.b*(1.-smoothstep(.0012,.0041,abs(level-p.y)));
+ }
+ return 0.;
+}
 float vis(vec3 p,vec3 n){
  vec3 st=(lightMatrix*vec4(p+n*(.008+.009*(1.-abs(dot(n,sun)))),1.)).xyz*.5+.5;
  float edge=max(abs(st.x-.5),abs(st.y-.5));
@@ -258,7 +346,7 @@ float vis(vec3 p,vec3 n){
 }
 // Closed volumes protect the interior from wet ground, snow and seasonal lighting.
 bool interior(vec3 p){
- if(sceneMode>=6.){
+ if(sceneMode>=5.){
   for(int i=0;i<8;i++){
    if(i>=roomCount)break;
    if(all(greaterThanEqual(p,roomMin[i].xyz))&&all(lessThanEqual(p,roomMax[i].xyz)))return true;
@@ -283,15 +371,19 @@ vec3 fogAt(vec3 c,vec3 d,float range){
  float w=1.-exp(-range*localMist*(.9+.23*dawn+.34*dusk));
  c=mix(c,h,w);
  c+=pow(s,11.)*(1.-exp(-range*.016))*vec3(.246,.167,.092)*(dusk+.48*dawn);
- if(sceneMode>=6.&&interior(wp))return c;
+ if(sceneMode>=5.&&interior(wp))return c;
  return wxAerial(c,wp,night,dusk,.69);
 }
 float wood(vec2 t){
  float w=noise(vec2(t.x*1.17,t.y*5.9));
  t.y+=.018*noise(t*vec2(.81,5.1))+.0035*sin(t.x*10.+t.y*5.);
- float k=.54*noise(t*vec2(2.7,69.))+.25*noise(t*vec2(7.,213.))+.21*w;
  vec2 dd=fwidth(t);
+ // Keep the painted bands; fade only the frequencies finer than a pixel.
+ float mid=noise(t*vec2(2.7,69.))-.5;
+ float tip=noise(t*vec2(7.,213.))-.5;
  float grain=sin(t.y*92.+14.*w+1.1*sin(t.x*2.));
+ float k=.5+.21*(w-.5)+.54*mid*(1.-smoothstep(.27,.96,dd.y*69.+dd.x*2.7));
+ k+=.25*tip*(1.-smoothstep(.27,.96,dd.y*213.+dd.x*7.));
  return .804+.386*k+.021*grain*(1.-smoothstep(.001,.037,dd.y));
 }
 float granite(vec3 p){
@@ -318,7 +410,32 @@ float noise(vec2 p){
  return textureLod(inkNoise,(i+t+.5)/2048.,0.).r;
 }
 `+common.slice(common.indexOf("float fbm("));
-export const surfaceFragment=grain+shared.replace('uniform vec4 wxLand,wxSeason,wxAir;','')+lighting+`
+// The FP16 surface is never displayed directly. Finite, normal halves
+// outside [0,1] carry the motion residual and coverage. Leave RGB and
+// the full 24-bit depth untouched. The two final byte planes split this code.
+const motion=`
+#ifdef TRACK_MOTION
+in vec4 priorPart;
+uniform vec4 motionFrame;
+uniform mat4 motionClip;
+float trackedAlpha(float material){
+ if(priorPart.w<.5)return material;
+ vec4 before=motionClip*vec4(priorPart.xyz,1.);
+ vec4 fixedPoint=motionClip*vec4(wp,1.);
+ vec2 delta=(before.xy/max(.0001,before.w)-fixedPoint.xy/max(.0001,fixedPoint.w))*motionFrame.xy;
+ // Compand the residual only. Camera motion is reconstructed at full precision.
+ vec2 steps=sign(delta)*round(8.5*log2(1.+abs(delta)/1.5));
+ if(min(before.w,fixedPoint.w)<.0001)steps=vec2(61.);
+ uvec2 q=uvec2(clamp(steps,-61.,61.)+61.);
+ uint tag=uint(round(material*255.));
+ if(tag==225u)return unpackHalf2x16(16384u+q.x+123u*q.y).x;
+ if(tag!=201u&&tag!=255u)return material;
+ uint index=q.x+246u*q.y+(tag==201u?123u:0u);
+ return -unpackHalf2x16(1024u+index).x;
+}
+#endif
+`;
+export const surfaceFragment=grain+shared.replace('uniform vec4 wxLand,wxSeason,wxAir;','')+lighting+motion+`
 void main(){
  if(reflectPass>.5&&wp.y<waterY+.007)discard;
  vec3 delta=wp-cameraPosition;float dist=max(.02,length(delta));vec3 d=delta/dist;
@@ -331,6 +448,9 @@ void main(){
  float ao=.19+.81*f.y;
  float tw=dawn+dusk,shiny=.0;
  float alpha=1.;
+ #ifdef NOREN
+ float printed=0.;
+ #endif
  #ifndef FLORA
 
  // In-water lighting is local to the tanks, including after sunset.
@@ -411,6 +531,9 @@ void main(){
      c+=vec3(.653,.378,.89)*.148*fleck*shine;
    }
    if(wp.x>20.&&wp.z< -20.)c*=1.-.51*night-.15*dusk;
+   #ifdef TRACK_MOTION
+     if(k<=98)alpha=trackedAlpha(alpha);
+   #endif
    o=vec4(c,alpha);
    return;
  }
@@ -665,19 +788,26 @@ void main(){
  env=mix(env,vec3(.044,.086,.149),night);
  env=mix(env,vec3(.12,.192,.164),1.-smoothstep(-.21,.03,r.y+.124*noise(r.xz*8.)));
  float rim=pow(1.-ndv,3.);
- if(k==1||k==13||k==58||k==59){
+ // Woven paper cords are kind 13, never timber. Use a soft edge in
+ // the original dye rather than the plank UVs on the thin curved knots.
+ if(k==13){
+  float edge=1.-ndv;
+  c*=.977+.05*noise(uv*24.);
+  c+=edge*edge*(vec3(.032,.024,.018)+.05*c);
+  shiny=.018;
+ }else if(k==1||k==58||k==59){
   c*=wood(stMap);shiny=k==58?.158:.048;
   float grain=noise(stMap*vec2(2.1,107.)+vec2(0.,noise(stMap*vec2(2.,8.))*1.181));
-  float wear=noise(uv*vec2(12.,7.47))*.49+noise(uv*39.)*.36+.15*grain;
-  float damp=1.-smoothstep(.07,.71,wp.y+.126*noise(uv*3.86));
+  grain=mix(grain,.5,smoothstep(.32,1.,fwidth(stMap.y)*107.));
   if(k==58||k==59){
+   float wear=noise(uv*vec2(12.,7.47))*.49+noise(uv*39.)*.36+.15*grain;
+   float damp=1.-smoothstep(.07,.71,wp.y+.126*noise(uv*3.86));
    vec3 age=k==59?vec3(.594,.533,.462):vec3(.65,.407,.313);
    c=mix(c,age,smoothstep(.41,.861,wear)*(k==59?.349:.18));
    c*=1.-.241*damp;
    c*=.941+.115*grain;
   }
-  float ridge=grain-.5;
-  n=normalize(n+.043*ridge*vec3(.31,.551,.77));
+  n=normalize(n+.033*(grain-.5)*vec3(.31,.551,.77));
  }else if(k==93){
   // Course lines are millimetre-scale features. Integrate their coverage over a
   // pixel so neither a dark substrate nor discontinuous mip seams can appear.
@@ -750,8 +880,6 @@ void main(){
   c*=1.-.121*step(.79,grit)+.137*step(.9,a);
   c+=vec3(-.034,.013,-.087)*smoothstep(.62,.849,lichen);
   shiny=.03;
- }else if(k==62){
-  c*=.9+.091*noise(uv*123.)+.073*noise(uv*vec2(15.,127.));
  }else if(k==12||k==32){
   float lines=texture(bark,vec2(stMap.x*.74,stMap.y*.54)).r;
   c*=.64+.52*lines+.244*noise(uv*8.7);
@@ -836,8 +964,20 @@ void main(){
   c*=grain;
   emit=c*(k==10?1.41:k==45?1.293:.859)*(night+.28*dusk+(k==10?.147:0.));
   if(k==10)c*=1.-.036*pow(.5+.5*cos(wp.y*221.),4.);
- }else if(k==11||k==33||k==25){
-  c*=.929+.093*noise(uv*163.);
+ }else if(k==11||k==33||k==25||k==62||(k==76&&sceneMode!=4.)){
+  // Kind 76 is a bamboo blind only in Higashi. Elsewhere it is dyed
+  // silk, including the table runners: it must not glow after nightfall.
+  #ifdef NOREN
+  vec4 dyedCloth=dyed(dyed(vec4(c,0.),panel0,ink0),panel1,ink1);
+  c=dyedCloth.rgb;
+  printed=dyedCloth.a;
+  #endif
+  vec2 fiber=k==33?stMap*vec2(17.,23.):uv*39.;
+  float wash=(noise(fiber)-.5)*(1.-smoothstep(.28,1.,length(fwidth(fiber))));
+  if(k==76||k==62){
+   c*=.978+.045*wash;
+   c+=vec3(.033,.029,.024)*rim;
+  }else c*=.976+.059*wash;
  }else if(k==74){
   c=wxLeaf(c,wp,n.y,night,0.,0.);
   n=normalize(n+vec3(.0,.51,.0));
@@ -881,7 +1021,9 @@ void main(){
   float n=noise(a*vec2(4.42,3.74)+vec2(t*.09+f.x*11.75,-t*1.251));
   float thin=1.-smoothstep(.0,.5,abs(a.x-.5));
   float w=thin*(1.-smoothstep(.083,1.,a.y))*smoothstep(.0,.16,a.y);
-  o=vec4(1.,.919,.803,.405*w*smoothstep(.28,.718,n));return;
+  // A ceramic bowl has a much finer plume than the open oden pan.
+  float plume=sceneMode==5.?.405:.193*(1.-smoothstep(2.,5.5,dist));
+  o=vec4(vec3(1.,.941,.858)*(1.-.24*night),plume*w*smoothstep(.26,.712,n));return;
  }else if(k==66){
   float t=wxLand.w;
   c*=.904+.178*noise(wp.xz*13.9+t*.328);
@@ -935,7 +1077,7 @@ void main(){
    if(wp.y>=-.2)base*=1.-.093*under*(1.-max(n.y,0.));
    if(k==9&&f.x>.15)emit*=.49+.292*f.x;
  }
- if(sceneMode>=6.&&interior(wp)){
+ if(sceneMode>=5.&&interior(wp)){
    // Bounce from the paper screens and overhead lamps stays on in the evening.
    float keySide=.5+.5*dot(n,normalize(vec3(-.446,.621,.46)));
    vec3 local=roomLight*(.746+.162*n.y+.161*keySide)*(.288+.712*ao);
@@ -951,13 +1093,35 @@ void main(){
      base+=c*vec3(.43,.31,.145)*hot;
    }
    if(k==86){base=c*(.883+.093*ao)+vec3(-.013,.003,.026);}
-   if(k==38){alpha=.052+.28*rim;emit=vec3(.1,.16,.23);}
+   if(k==38){
+    // The original glass opacity is kept for the walking and native passes.
+    alpha=.052+.28*rim;emit=vec3(.1,.16,.23)+vec3(.041,.046,.052)*rim;
+   }
    if(k==8)emit+=c*.123;
    if(k==6||k==22||k==31||k==7||k==79||k==81||k==85||k==67){
-    vec3 flash=normalize(vec3(.28,.71,.355));
-    float strip=pow(max(dot(r,flash),.0),82.);
-    float accent=pow(max(dot(r,normalize(vec3(-.7,.378,.329))),.0),60.);
-    base+=shiny*vec3(.968,.823,.61)*(strip+.67*accent+.172*rim);
+    // Same two painted window directions as the original interiors. The
+    // difference is in the shape and tint, not in additional light energy.
+    float keyFace=max(dot(r,normalize(vec3(.28,.71,.355))),.0);
+    float sideFace=max(dot(r,normalize(vec3(-.7,.378,.329))),.0);
+    float strip=pow(keyFace,82.),accent=pow(sideFace,60.);
+    vec3 color=vec3(.968,.823,.61);
+    float stroke=strip+.67*accent+.172*rim;
+    if(k==6||k==31){
+     // The gold-leaf workshop uses ochre brass ink as well as literal gold.
+     float foil=k==31?1.:smoothstep(.65,.88,al.r)*smoothstep(.265,.495,al.r-al.b);
+     color=mix(color,vec3(1.,.841,.419),foil);
+     float broad=.52*pow(keyFace,19.)+.34*pow(sideFace,17.);
+     stroke=mix(stroke*.92,broad+.149*rim+.078,foil);
+    }else if(k==22||k==81){
+     color=vec3(.988,.938,.857);
+     stroke=.78*strip+.41*accent+.122*rim;
+    }else if(k==79){
+     stroke=.64*pow(keyFace,43.)+.34*accent+.128*rim;
+    }else if(k==7||k==67){
+     color=vec3(.869,.869,.875);
+     stroke=.66*pow(keyFace,45.)+.42*accent+.136*rim;
+    }
+    base+=shiny*color*stroke;
    }
  }else if(interior(wp)){
   base+=c*vec3(.243,.19,.129)*(.65+.35*ao)*(1.+night*.107);
@@ -1079,7 +1243,7 @@ void main(){
    base+=c*vec3(.617,.472,.328)*(night+.24*dusk);
   }
  }
- if(sceneMode==5.){
+ if(sceneMode==5.&&!interior(wp)&&abs(wp.x)<18.1&&wp.z> -54.&&wp.z<37.){
    float aisle=(1.-smoothstep(3.11,5.71,abs(wp.x)))*(1.-smoothstep(5.64,7.441,wp.y));
    float inside=smoothstep(2.375,4.261,abs(wp.x))*(1.-smoothstep(3.37,4.53,wp.y));
    float hall=clamp(inside+aisle,0.,1.)*smoothstep(-53.5,-50.,wp.z)*(1.-smoothstep(35.,36.75,wp.z));
@@ -1101,10 +1265,21 @@ void main(){
  }
  float spec=pow(max(0.,dot(r,sun)),k==22?118.:47.);
  base+=shiny*(.24*env*(.157+.743*rim)+vec3(1.,.87,.724)*spec*occ*(1.-night*.645));
+ // Read the support-height mask only on horizontal tabletops, work mats
+ // and trays. Matching the receiver height keeps the dishes' own paint intact.
+ if(tableCoords[0].x>0.&&n.y>.941&&dist<8.&&
+    (k==1||k==11||k==25||k==58||k==59||k==75||k==76||k==77||k==79||k==81)){
+   float contact=supportShadow(wp)*(1.-smoothstep(4.5,8.,dist));
+   base*=1.-vec3(.167,.181,.188)*contact;
+ }
  if(k!=8&&k!=10&&k!=9&&k!=15&&k!=37&&k!=38&&k!=45&&k!=46&&k!=26&&k!=44&&k!=33&&k!=55&&k!=56&&k!=57){
-   if(!interior(wp)&&(sceneMode!=5.||abs(wp.x)>17.9||wp.y>5.98||wp.z< -52.12||wp.z>36.28)&&(sceneMode!=2.||wp.y>9.||((wp.z>5.12||abs(wp.x)>12.1)&&wp.z>=-5.2&&abs(wp.x)<9.52)))base=wxGround(base,wp,n,night,dusk);
+   if(!interior(wp)&&(sceneMode!=5.||abs(wp.x)>17.9||wp.y>5.98||wp.z< -52.12||wp.z>36.28)&&(sceneMode!=2.||wp.y>9.||((wp.z>5.12||abs(wp.x)>12.1)&&wp.z>=-5.2&&abs(wp.x)<9.52)))base=walkGround(base,wp,n,night,dusk);
  }
  if(inkLayer==2&&k==15)base=mix(base,c*(.924-.32*night),.51);
+ #ifdef NOREN
+ // Preserve the original shop lettering value under deep eaves.
+ base=mix(base,c*(.924-.32*night),.46*printed);
+ #endif
  if(k==91){
    float light=.844+.136*noise(wp.xy*13.)+.021*noise(wp.xy*91.);
    base=al.rgb*light*(.771+.082*ao);
@@ -1132,9 +1307,13 @@ void main(){
  }
  if(alpha>.999){
    if(interior(wp))alpha=201./255.;
+   else if(walkCover<.30)alpha=225./255.;
    else if(sceneMode==5.&&abs(wp.x)<=17.9&&wp.y<=5.98&&wp.z>=-52.12&&wp.z<=36.28)alpha=225./255.;
    else if(sceneMode==2.&&wp.y<=9.&&((wp.z<=5.12&&abs(wp.x)<=12.1)||wp.z< -5.2||abs(wp.x)>=9.52))alpha=235./255.;
  }
+ #ifdef TRACK_MOTION
+   alpha=trackedAlpha(alpha);
+ #endif
  o=vec4(fogAt(base+emit,d,dist),alpha);
  #endif
 }`;

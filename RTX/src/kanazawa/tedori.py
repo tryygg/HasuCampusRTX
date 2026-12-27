@@ -6,6 +6,8 @@ park map. New/repositioned rides and enclosed rooms are photo-based estimates.
 Ride detail numbers 104–111 are paired with the vertex motion in streets-shader.js.
 No photo planes, attractions' character art or likenesses are embedded.
 """
+from copy import copy
+
 from fieldwork import *
 from urban import backdrop, geography
 
@@ -1712,6 +1714,22 @@ def _cartouche(b,w,h):
                     (v*w*1.102,s*h*.341,.086)],.038,GILT,BRASS,m=6,fac=3)
 
 
+def _mount(b,j,row,a):
+    # Collect the whole carved mount, including deferred brass rods and hoof
+    # caps, before assigning a common stroke. Keep the original material IDs.
+    horse=copy(b)
+    horse.raw={};horse.sections={};horse.boxset={};horse.rodset={};horse.nfaces=0
+    _pony(horse,[_BONE,"b8dae7","e5a584","dfd4ef"][(j+row)%4],_RIDE[(j+row)%8],a)
+    horse.boxes()
+    horse.rods()
+    horse.collect(_MOVE)
+    for part in horse.sections[_MOVE]:
+        # 0 is rigid on this turntable. Slots 1–16 are phased in waves.
+        part[4][:,0]=1+(j*5+row*8)%16
+        b.sections.setdefault(_MOVE,[]).append(part)
+    b.nfaces+=horse.nfaces
+
+
 def _carousel(b):
     with b.at([1,0,-55]):
         _round_fence(b,8.716)
@@ -1734,11 +1752,14 @@ def _carousel(b):
                        ["64c6b9","f5df83","ea998e","f3d598"][j%4],CANOPY)
                 b.grid([base*7.649+Y*4.483,base*7.649+Y*3.529],_BONE,METAL)
                 b.grid([base*7.643+Y*3.547,base*.023+Y*3.577],"e9d0a1",METAL)
+                with b.at([0,4.088,7.603]):_cartouche(b,.816,1.081)
+                with b.at([1.431,4.079,7.529],.188):_cartouche(b,.369,1.366)
+            # The roof, fence and centre drum stay fixed. Each lamp rail
+            # carries its own shafts so the mounts never orbit past their rods.
+            with b.at(O,a,group=_MOVE):
                 b.box([0,3.509,4.799],[.156,.104,5.557],_BONE,METAL)
                 for u in np.arange(2.226,7.437,.247):
                     b.ellipsoid([0,3.428,u],[.042,.064,.041],_RED if int(u*4)%3 else _YELLOW,NEON,6,4)
-                with b.at([0,4.088,7.603]):_cartouche(b,.816,1.081)
-                with b.at([1.431,4.079,7.529],.188):_cartouche(b,.369,1.366)
                 for row,reach in enumerate([3.836,6.036]):
                     if row==1 and j in [0,8]:
                         with b.at([0,.549,reach]):_carriage(b)
@@ -1747,8 +1768,8 @@ def _carousel(b):
                     b.rod([0,.529,reach],[0,3.501,reach],.029,GILT,BRASS,m=9)
                     for y in [.531,2.611,3.379]:
                         _disc(b,[0,y,reach],.054,.129,GILT,BRASS,m=8)
-                    with b.at([0,.616+.173*(j%3),reach]):
-                        _pony(b,[_BONE,"b8dae7","e5a584","dfd4ef"][(j+row)%4],_RIDE[(j+row)%8],a)
+                    with b.at([0,.807,reach]):
+                        _mount(b,j,row,a)
         for y in [3.63,4.435]:hoop(b,7.694,y,.073,GILT,BRASS,96)
         b.lathe([0,6.046,0],[(0,.581),(.197,.278),(.293,.181),(.61,.54),(.854,.632),(.944,.709)],
                 GILT,BRASS,m=20)

@@ -1,4 +1,4 @@
-"""上近江町通り and いっぷく横丁. Local X follows the shop entrance and Z the arcade.
+"""上近江町通り, いっぷく横丁, 中通り and 近江町いちば館. Local X follows the shop entrance and Z the arcade.
 See source notes for the filmed sequence, references and limits of the reconstruction.
 """
 
@@ -7,12 +7,15 @@ from craft import *
 from trees import *
 from urban import *
 
-b = World("omicho", "近江町市場", [-2.425, 0.138, -pi * 0.5, 0.072, 0], "day", 410, remove_inside=True)
+from omicho_walk import Market, district
+
+b = Market("omicho", "近江町市場", [-2.425, 0.138, -pi * 0.5, 0.072, 0], "day", 410, remove_inside=True)
 m = b.metadata
 m.update(
     fov=49,
     north=276.69,
     shadow=[0, -7, 63],
+    followShadow=True,
     mist=0.00292,
     suns={"day": [-0.095, 0.613, 0.785], "morning": [-0.39, 0.425, 0.732], "dusk": [0.614, 0.356, -0.722]},
     views={
@@ -38,8 +41,8 @@ m["sounds"] = {
         [4, 1.47, -27],
         [-1, 1.44, -41],
     ],
-    "transit": [[2.0, 1.0, 39.0], [-1.0, 1.0, -54.0]],
-    "tree": [[-12.0, 3.0, 39.0], [6, 3, -56.0]],
+    "transit": [[2.0, 1.0, 39.0], [10.1, 1.0, -151.0]],
+    "tree": [[-12.0, 3.0, 39.0], [1.4, 3.0, -149.1]],
     "wild": 0.024,
 }
 PAINT = 60
@@ -1897,9 +1900,9 @@ with b.at([-23.071, 0, 13.471], pi * 0.5):
     b.box([0, 4.478, -0.162], [6.544, 3.413, 0.334], "9d977e", PAINT)
 for z, txt, sub, ch in [
     (-38.681, "近江町いちば館", "金沢駅方面", "↑"),
-    (-17.48, "お手洗い", "十間町口", "←"),
-    (10.645, "十間町口", "エムザ", "←"),
-    (23.131, "パーキング口", "近江町市場", "→"),
+    (-17.48, "近江町いちば館", "中通り", "↑"),
+    (10.645, "買物通り口", "兼六園方面", "←"),
+    (23.131, "いっぷく横丁", "近江町市場", "→"),
 ]:
     crossing(z, txt, sub, ch)
 for j, z in enumerate([-44.714, -32.954, -23.13, -14.18, -5.338, 5.108, 17.181, 27.69]):
@@ -1918,7 +1921,6 @@ for j, z in enumerate([-44.714, -32.954, -23.13, -14.18, -5.338, 5.108, 17.181, 
         b.label([0, 0.126, -0.049], 0.571, 1.146, "近江町市場", "552521", pi, ts="brush", vertical=True)
         b.rod([0, 0.721, 0], [0, 5.932, 0], 0.016, black, METAL, m=8)
 entrance(end, 0)
-entrance(start, pi)
 b.msg("Arcade")
 
 for j in [-1, 1]:
@@ -1928,7 +1930,7 @@ for j in [-1, 1]:
         b.box([j * 11.924, 1.527, (z0 + z1) * 0.5], [10.629, 3.095, z1 - z0], "b2b0a2", PAINT)
 b.box([10.61, 5.7, 0], [14.599, 5.411, 6.802], "ddd5c8", PAINT)
 b.box([0, -0.159, 0], [437, 0.219, 463], "8a8379", SLATE)
-for s, z in [(1, end), (-1, start)]:
+for s, z in [(1, end)]:
     with b.at([0, 0, z], 0 if s == 1 else pi):
         b.box([0, -0.112, 1.481], [36.493, 0.222, 2.981], "b0a794", FLOOR)
         b.box([0, -0.117, 6.481], [63.18, 0.155, 7.121], "777575", SLATE)
@@ -1948,5 +1950,7 @@ for s, z in [(1, end), (-1, start)]:
                     for k in [-1, 0, 1]:
                         b.box([x + k * 1.223, 1.427, 0.12], [0.075, 2.339, 0.095], "5a554f", METAL)
                 b.box([0, 3.017, 0.227], [11.218, 0.386, 1.321], "78a470", PAINT)
-backdrop(b, "omi", rect(-23.32, -56.41, 18.461, 38.341), 198)
+extent = district(b, start)
+backdrop(b, "omi", extent.union(rect(-23.32, -56.41, 18.461, 38.341)), 198)
+b.lettering()
 b.save()

@@ -155,8 +155,8 @@ def hirai_entrance(b,w,d):
                 b.barrier(0,-.011,.985,.511)
 
 
-def hirai():
-    b=location("hirai","近江町海鮮丼家ひら井　いちば館店",[-.12,3.893,-.146,-.12,0],fov=59)
+def hirai(*,venue=location,front=arcade):
+    b=venue("hirai","近江町海鮮丼家ひら井　いちば館店",[-.12,3.893,-.146,-.12,0],fov=59)
     w=8.754;d=12.36;h=3.055
     interior(b,w,d,h,wall="e6d9bb",wood="513d2f",floor='tile',modern=True,lights="spot",ceiling="eee2cf",planks="ac9e89",front=False)
     backwall(b,w,d,h,["のど黒","海鮮丼","加能蟹","能登極み丼","大トロ丼","白海老","甘えび","刺身","焼き魚","あら汁"])
@@ -194,7 +194,7 @@ def hirai():
                 else:
                     plate(b,[.334,.749,0],.095,.024,"d5d7cc")
                     glass(b,[.487,.749,-.107],"96573d",.099,.133)
-    arcade(b,d*.5,w,2.357,"近江町海鮮丼家　ひら井")
+    front(b,d*.5,w,2.357,"近江町海鮮丼家　ひら井")
     hirai_entrance(b,w,d)
     points(b,door=[-.182,9.917,-.041,.016,0],bowl=[-1.813,3.017,.489,-.713,0],
            hall=[.81,-2.691,2.884,-.146,0],display=[-2.159,7.891,.305,-.184,0])
@@ -429,12 +429,12 @@ def produce_stand(b,s,names):
             b.rod([u,2.35,z],[u,2.69,z],.007,"70614c",METAL,m=10)
 
 
-def maki():
-    b=location("maki","牧果実店",[-1.768,6.217,-.415,-.151,0],fov=57)
+def maki(*,venue=location,front=arcade):
+    b=venue("maki","牧果実店",[-1.768,6.217,-.415,-.151,0],fov=57)
     w,d,h=7.226,6.972,3.372
     interior(b,w,d,h,wall="e7e2d4",wood=DARK,modern=True,front=False,lights="white",floor="tile",
              planks="b1a798",ceiling="eee7dc")
-    arcade(b,d*.5,w,5.984,"牧 果 実 店",True)
+    front(b,d*.5,w,5.984,"牧 果 実 店",True)
     names=["シャイン","メロン","みかん","ぶどう","りんご","もも","レモン","梨"]
     for s in TWO:
         with detail_scope(b,"stall"+str(s)):

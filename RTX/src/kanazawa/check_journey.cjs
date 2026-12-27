@@ -5,7 +5,9 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const root = process.argv[2];
 const src = fs.readFileSync(path.join(root,'streets.js'),'utf8');
-const surface = new Function(src.slice(src.indexOf('function inside('),src.indexOf('export function createWalk('))+'; return walkSurface;')();
+const {walkSurface:surface,boxes,marketStops,marketLocation} = new Function(
+ src.slice(src.indexOf('function inside('),src.indexOf('export function createWalk('))+
+ ';return {walkSurface,boxes,marketStops,marketLocation};')();
 if(!src.includes("floor:(x,z,feet)=>floorAt(x,z,feet)"))throw Error("Missing height-aware floor callback");
 const checkpoints = {
  ice: [[9.27,7.22],[21,4.45],[26.78,4.45],[26.78,-6.82],[26.71,4.47],[29.48,4.47],[30.285,1.27]],
@@ -56,10 +58,48 @@ function connected(meta,floor,poses,key) {
  }
  if(remains.length)throw Error(key+" unreachable from spawn "+remains.map(a=>a[0]).join(","));
 }
+function market(meta,floor){
+ const shops=marketStops(meta),here=marketLocation(meta),roof=boxes(meta.roofs);
+ if(shops.size!==3||meta.routes?.length!==6)throw Error("Incomplete market walk");
+ for(const key of ["maki","hirai"]){
+  const ref=read(key),stop=shops.get(key);
+  const [x,y,z,a]=meta.shopOrigins[key];
+  if(stop.fov!==ref.fov)throw Error("Shop lens "+key);
+  for(const [name,p] of Object.entries({pose:ref.pose,...ref.views})){
+   const [u,v,yaw,pitch,h]=p;
+   const expected=[x+Math.cos(a)*u+Math.sin(a)*v,z-Math.sin(a)*u+Math.cos(a)*v,yaw+a,pitch,h+y];
+   const actual=name==="pose"?stop.pose:stop.views[name];
+   if(!actual||!expected.every((n,i)=>Math.abs(n-actual[i])<.001))throw Error(key+" lost shot "+name);
+   if(!roof(actual[0],actual[1],actual[4]))throw Error(key+" uncovered "+name);
+  }
+  if(here(x,z,y)!==key||here(x,z,y===0?4.732:0)!=="omicho")throw Error(key+" location floor");
+ }
+ // Test both edges and centre lines of all four flights, in both directions.
+ // The long exported routes also exercise each landing, both shops and street.
+ let traversals=0;
+ for(const [type,u,v,w,t,h,[depth,rise],angle] of meta.curves){
+  if(type!=="stairs")continue;
+  const steps=Math.round(2*t/depth),cs=Math.cos(angle),sn=Math.sin(angle);
+  for(const sign of [-1,1])for(let i=-5;i<=5;i++){
+   const dx=(w-.053)*i/5;
+   let y=sign===-1?h-rise:h+(steps-1)*rise,changes=0;
+   for(let q=-t-.324;q<=t+.324;q+=.0135){
+    const x=u+dx*cs+q*sign*sn,z=v-dx*sn+q*sign*cs;
+    const next=floor(x,z,y);
+    if(next===null||Math.abs(next-y)>rise+.002||!roof(x,z,y))throw Error("Market stair "+[x,z,y,next]);
+    changes+=+(Math.abs(next-y)>.02);y=next;
+   }
+   if(changes!==steps)throw Error("Missing treads "+[u,v,changes]);
+   traversals++;
+  }
+ }
+ if(traversals!==88)throw Error("Check both market staircases");
+ console.log("Market OK",shops.size,"stops,",meta.routes.length,"routes,",traversals,"stair traversals");
+}
 const scenes=process.argv.slice(3);
 if(!scenes.length){
  for(const file of fs.readdirSync(root).filter(f=>f.endsWith('.bin'))){
-  if(['district','grove','land','lookout','terrain','station','omicho','kazuemachi','higashi','kenrokuen'].includes(file.slice(0,-4)))continue;
+  if(['district','grove','land','lookout','terrain','station','kazuemachi','higashi','kenrokuen'].includes(file.slice(0,-4)))continue;
   scenes.push(file.slice(0,-4));
  }
 }
@@ -83,6 +123,7 @@ for(const key of scenes){
  run(()=>connected(meta,floor,poses,key));
  if(checkpoints[key])run(()=>go(floor,meta.pose[4],checkpoints[key],key==='library'?11.055:null,key));
  for (const [i,route] of (meta.routes??[]).entries())run(()=>go(floor,route[0],route[1],route[2],key+'#'+i));
+ if(key==='omicho')run(()=>market(meta,floor));
  if(key==='library'){
   const arc=Array.from({length:100},(_,i)=>[22.292*Math.sin(i*.01578),-22.292*Math.cos(i*.01578)]);
   const walk=[[0,0],[0,-20.99],[0,-21.096],[1.39,-21.096],[1.42,-22.146],...arc.slice(4),[24.84,0],[24.69,5.38],[0,5.38]];

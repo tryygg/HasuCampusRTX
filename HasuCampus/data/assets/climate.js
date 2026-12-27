@@ -106,17 +106,27 @@ function makePanel(language){
  const dock=document.createElement("div");dock.id="hasu-seasons";
  const safe=document.querySelector("#safe");safe.append(dock);
  dock.innerHTML=`<style>
+ @font-face{font-family:"Weather Round CN";src:url("${new URL("./kanazawa/weather-zh.woff2",import.meta.url)}") format("woff2");font-weight:200 900;font-display:swap}
+ @font-face{font-family:"Weather Round TW";src:url("${new URL("./kanazawa/weather-tw.woff2",import.meta.url)}") format("woff2");font-weight:200 900;font-display:swap}
+ @font-face{font-family:"Weather Round JP";src:url("${new URL("./kanazawa/weather-ja.woff2",import.meta.url)}") format("woff2");font-weight:200 900;font-display:swap}
+ #hasu-seasons[data-language=zh]{font-family:"Weather Round CN",var(--font)}
+ #hasu-seasons[data-language=tw]{font-family:"Weather Round TW",var(--font)}
+ #hasu-seasons[data-language=ja]{font-family:"Weather Round JP",var(--font)}
+ #hasu-seasons button,#hasu-seasons output{font-family:inherit}
  .full #hasu-seasons,.hide #hasu-seasons,.pop #hasu-seasons,#hasu-seasons [hidden]{display:none}
  #hasu-seasons{--map-bottom:calc(var(--edge) + 124px * var(--u) + 14px + var(--ic));position:absolute;left:calc(var(--edge) + (124px * var(--u) - var(--ic)) / 2);top:var(--map-bottom);pointer-events:none;z-index:6}
  #hasu-seasons button,#hasu-seasons section{pointer-events:auto}
  #hasu-seasons .tool{display:grid;place-items:center}
  #hasu-seasons .tool svg{width:92%;height:92%;filter:drop-shadow(1px 0 white) drop-shadow(-1px 0 white) drop-shadow(0 2px white) drop-shadow(0 -2px white) drop-shadow(0 2px 3px #28413769)}
- #hasu-seasons .tool em{top:50%;left:100%;transform:translate(0,-50%)}
+ #hasu-seasons .tool em{top:50%;left:calc(100% + 5px);right:auto;transform:translate(0,-50%);line-height:1.5}
+ #hasu-seasons .tool[aria-expanded=true] em{opacity:0}
  #wxPanel{position:absolute;left:calc(var(--ic) + 10px);top:calc(-1 * var(--ic) - 5px);width:min(335px,100vw - var(--edge) * 2 - var(--ic) - 12px - 36px);padding:17px 18px;overflow:auto;max-height:calc(var(--vh) - var(--edge)*2 - 124px*var(--u) - 14px);overscroll-behavior:contain;line-height:1.45;color-scheme:light;font-size:14px;touch-action:pan-y;cursor:default;box-sizing:border-box}
  #hud[data-mood=night] #wxPanel{color-scheme:dark}
  #wxPanel header,#wxPanel footer,#wxPanel label,#wxPanel .wxStat{display:flex;align-items:center;gap:8px}
  #wxPanel header{font-weight:800;font-size:19px;justify-content:space-between;margin:0 0 12px}
- #wxPanel header button{font:600 24px/27px system-ui;color:#ea7a9d;background:var(--paper2);border-radius:50%;width:29px;height:29px}
+ #wxPanel header button{display:grid;place-items:center;color:#ea7a9d;background:var(--paper2);border-radius:50%;width:29px;height:29px;flex:none}
+ #wxPanel .wxGrid button span{white-space:nowrap;line-height:1.47;letter-spacing:0}
+ #wxPanel .wxGrid svg{flex:none}
  #wxPanel .wxGrid{display:grid;gap:6px;grid-template-columns:repeat(4,minmax(0,1fr));margin:0 0 10px}
  #wxPanel .wxSkies{grid-template-columns:repeat(3,minmax(0,1fr))}
  #wxPanel .wxGrid button{border-radius:13px;background:var(--paper2);color:var(--ink);font-size:13px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:7px 1px;border:2px solid transparent;font-weight:700;transition:background .22s,border-color .22s}
@@ -135,11 +145,15 @@ function makePanel(language){
  #wxPanel .wxStat b{font-weight:700;color:var(--ink)}
  #wxPanel #wxFollow{border-radius:10px;padding:3px 6px;font-size:11px;color:var(--pick);background:var(--petal,#fff0f5)}
  @media(max-height:660px){#wxPanel{top:calc(var(--edge) - var(--map-bottom));max-height:calc(var(--vh) - 2 * var(--edge))}}
- @media(max-width:490px){#wxPanel{position:fixed;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:min(92vw,330px);max-height:88vh;padding:14px}}
+ @media(max-width:490px){
+  #hasu-seasons .tool[aria-expanded=true]{visibility:hidden}
+  #wxPanel{position:fixed;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:min(92vw,330px);max-height:88vh;padding:14px}
+ }
+ @media(max-width:335px){#wxPanel .wxSkies button{flex-direction:column;gap:2px;padding:5px 0}#wxPanel .wxGrid button{font-size:12px}#wxPanel header{font-size:17px}}
  </style>
- <button type="button" class="tool" id="wxButton" aria-controls="wxPanel" aria-expanded="false"><span style="display:contents"></span><em></em></button>
+ <button type="button" class="tool" id="wxButton" aria-controls="wxPanel" aria-expanded="false"><span style="display:contents"></span><em class="st"></em></button>
  <section id="wxPanel" class="paper" hidden>
- <header><span></span><button id="wxClose" aria-label="Close">×</button></header>
+ <header><span></span><button id="wxClose" type="button" aria-label="Close"><svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4L14 14 M4 14L14 4"/></svg></button></header>
  <div class="wxGrid wxSeasons"></div><div class="wxStat"><b></b><span></span></div><div class="wxGrid wxSkies"></div>
  <label><span></span><input type="range" id="wxStrength" min="20" max="100" step="1"><output></output></label>
  <label><span></span><input type="range" id="wxLoss" min="0" max="100" step="1"><output></output><button id="wxFollow"></button></label>
@@ -157,7 +171,9 @@ function makePanel(language){
  updateUI=()=>{
   const l=language(),t=titles[l]||titles.zh;
   if(l!==lang){
-   lang=l;
+   lang=l;dock.dataset.language=l;
+   dock.lang=({zh:"zh-Hans",tw:"zh-Hant",ja:"ja",en:"en"})[l]||"zh-Hans";
+   get("#wxClose").setAttribute("aria-label",({zh:"关闭",tw:"關閉",ja:"閉じる",en:"Close"})[l]||"Close");
    get("header span").textContent=t[0];button.querySelector("em").textContent=t[0]+"　B";
    button.setAttribute("aria-label",t[0]);panel.setAttribute("aria-label",t[0]);
    let i=1;for(const b of buttons.values())b.lastChild.textContent=t[i++];
@@ -330,7 +346,7 @@ const driftVertex=`
 uniform sampler2D shelter;
 uniform vec2 origin;
 uniform vec4 wxSeason,wxLand,wxAir;
-uniform float afterDark;
+uniform float afterDark,walkSite;
 out vec2 uvLeaf;
 out vec4 tint;
 flat out float mode;
@@ -361,6 +377,18 @@ void main(){
    xz+=vec2(sin(time*1.32+18.*k),cos(time*.88+i*2.1))*(leaf?.61:rain?.03:.34)*wind;
  }
  xz=center+mod(xz-center+span*.5,span)-span*.5;
+ // Gather a fraction of the fallen leaves into windrows against kerbs.
+ // The clusters are world-anchored and use the same relief as the ground.
+ float bank=0.;
+ if(settled&&walkSite>.5){
+   vec2 cell=floor(xz/1.42);
+   float a=rand(dot(cell,vec2(14.34,5.133))+27.);
+   vec2 cluster=(cell+vec2(.22+.56*a,.43+.18*sin(a*21.)))*1.42;
+   vec2 q=cluster+(xz-cluster)*vec2(.69,.31);
+   float obstruction=heightAt(q+vec2(.17,.084))-heightAt(q);
+   bank=smoothstep(.045,.19,obstruction)*(1.-smoothstep(.65,1.3,obstruction));
+   xz=mix(xz,q,clamp(.85*step(.63,a)+.58*bank,0.,1.));
+ }
  float floorY=heightAt(xz);
  float speed=leaf?.71+seed*.35:rain?9.+k*4.:.83+.74*k;
  float y=settled?floorY+.027:cameraPosition.y+mod(21.*rand(i+19.)-speed*time-cameraPosition.y+9.,21.)-9.;
@@ -382,6 +410,10 @@ void main(){
     vec2 slope=(vec2(hx,hz)-floorY)/.14;
     if(length(slope)>1.4)opacity=0.;
     point.y+=dot(slope,point.xz-xz);
+    if(walkSite>.5){
+      point.y+=-.018+.004*seed+.005*bank;
+      opacity*=1.-smoothstep(.27,.7,abs(heightAt(point.xz)-point.y));
+    }
     opacity*=1.-smoothstep(.2,.74,wxLand.x);
    }else{
     shape.x*=.24+.76*abs(sin(a*.95+1.5));
@@ -390,6 +422,7 @@ void main(){
    vec3 pink=mix(vec3(1.,.54,.698),vec3(1.,.923,.97),b);
    vec3 gold=mix(vec3(.658,.083,.018),vec3(1.,.673,.061),h);
    tint=vec4(mix(pink,gold,autumn)*bright*(settled?.74:1.18),opacity);
+   if(walkSite>.5)tint.rgb*=mix(vec3(1.),vec3(.66,.75,.87),afterDark)*mix(1.,.77,wxAir.z);
  }else if(rain){
    point+=transpose(mat3(viewMatrix))*vec3(corner.x*(.004+.00097*dist),0.,0.);
    point+=corner.y*vec3(-.022,.165,-.008)*(.71+k*.73);
@@ -426,7 +459,7 @@ void main(){
  o=vec4(col,tint.a*a);
 }`;
 function connect({Camera,Geometry,Attr,Mesh,Material,Target,Depth,Type,GLSL,Double,Wt}){
- let flakes,buffer,cam,mask,ox=0,oz=0,area=null,key=null;
+ let flakes,buffer,cam,mask,ox=0,oz=0,area=null,key=null,surveyed=false;
  const anchor=uni(new Float32Array(2));
  const dark=uni(0);
  function build(){
@@ -438,7 +471,7 @@ function connect({Camera,Geometry,Attr,Mesh,Material,Target,Depth,Type,GLSL,Doub
    const geo=new Geometry();geo.setAttribute("position",new Attr(pos,3));geo.setIndex(new Attr(face,1));
    buffer=new Target(768,768,{depthTexture:new Depth(768,768,Type)});
    const mat=new Material({glslVersion:GLSL,side:Double,transparent:true,depthWrite:false,forceSinglePass:true,
-    uniforms:{...uniforms,shelter:uni(buffer.depthTexture),origin:anchor,afterDark:dark},
+    uniforms:{...uniforms,shelter:uni(buffer.depthTexture),origin:anchor,afterDark:dark,walkSite:uni(0)},
     vertexShader:driftVertex,fragmentShader:driftFragment});
    flakes=new Mesh(geo,mat);flakes.name="Weather";flakes.userData.noShadow=true;
    flakes.frustumCulled=false;flakes.renderOrder=901;
@@ -463,18 +496,27 @@ function connect({Camera,Geometry,Attr,Mesh,Material,Target,Depth,Type,GLSL,Doub
     for(const obj of skip)obj.visible=false;
     world.overrideMaterial=mask;world.background=null;
     r.setRenderTarget(buffer);r.clear();r.render(world,cam);
-    area=world.uuid;key=stage;climate.effects?.record(r,buffer,ox,oz,world);
+    area=world.uuid;key=stage;surveyed=false;
    }finally{
     r.setRenderTarget(prev);world.background=bg;world.overrideMaterial=m;
     for(const obj of skip)obj.visible=true;
    }
  }
  function render(r,world,eye,stage){
-   const active=air[2]+air[3]>.002||ground[0]>.13||greenery[2]+greenery[0]>.002;
+   const walk=world.userData.walkExposure;
+   const active=air[2]+air[3]>.002||ground[0]>.13||greenery[2]+greenery[0]>.002||
+                !!walk&&ground[0]+ground[1]>.001;
    if(!active)return climate.effects?climate.effects.draw(r,world,eye,null):r.render(world,eye);
    if(!flakes)build();
    const {x,z}=eye.position;
    if(area!==world.uuid||key!==stage||Math.abs(x-ox)>11||Math.abs(z-oz)>11)record(r,world,x,z,stage);
+   // Leaves and drying stone need only the depth texture. Read back the
+   // CPU shelter grid once, on the first actual rain or snowfall in a tile.
+   if(!surveyed&&climate.effects&&(!walk||air[2]+air[3]+ground[0]>.01)){
+    climate.effects.record(r,buffer,ox,oz,world);surveyed=true;
+   }
+   if(walk)walk(buffer.depthTexture,ox,oz);
+   flakes.material.uniforms.walkSite.value=walk?1:0;
    dark.value=Wt.uNight.value;
    if(climate.effects)return climate.effects.draw(r,world,eye,flakes);
    world.add(flakes);
