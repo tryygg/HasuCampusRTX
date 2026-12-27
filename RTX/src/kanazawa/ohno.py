@@ -6,7 +6,10 @@ See the public floor plan https://www.ohno-karakuri.jp/guide.php
 and Ishikawa's architectural note
 https://www.pref.ishikawa.lg.jp/eizen/kanazawa/karakuri/karakuri.html .
 Heights, internal bays, exhibit designs, moorings and vegetation are
-interpretations. No programme frames, image backgrounds, or figure assets.
+interpretations. Port fittings follow the open launches and net haulers
+in https://kmy4.livedoor.blog/archives/1846425.html . The teaching exhibits
+combine original drawings with the instrument references noted below.
+No programme frames, image backgrounds, or figure assets.
 """
 from gardens import *
 
@@ -261,6 +264,18 @@ def _wheel(b,p,r,z,teeth,k,phase=0):
         b.rod([0,0,-.31],[0,0,.067],.037,'ddae68',BRASS,m=18,cap=True)
         b.rod([0,0,.062],[0,0,.084],.017,'422f2b',METAL,m=8,cap=True)
         b.rod([0,.73*r,0],[0,.73*r,.067],.016,'f5cea1',k,m=10,cap=True)
+        # The ferrules and rosettes co-rotate with the wheel. Nothing here
+        # changes the two shader pivots or projects into the meshing teeth.
+        b.ring([0,0,.047],r*.143,.0065,'e5b665',k,36,6,rx(pi/2))
+        b.ring([0,0,.023],r*.848,.005,'e2a658',k,teeth*2,5,rx(pi/2))
+        for i in range(8):
+            a=i*tau/8
+            pin=V(sin(a)*r*.771,cos(a)*r*.771,0)
+            b.rod(pin+Z*.016,pin+Z*.041,.009,'f1c27c',k,m=9,cap=True)
+            with b.at(O,rz(-a)):
+                b.box([0,.269*r,0],[.115*r,.029,.058],'deb15d',k)
+        b.rod([0,0,.081],[0,0,.091],.018,'714630',BRASS,m=20,cap=True)
+        b.box([0,0,.093],[.024,.004,.005],'3d3031',METAL,a=rz(.426))
 
 
 def _escapement(b):
@@ -288,7 +303,17 @@ def _escapement(b):
         q=s*.826
         b.rod([q,1.51,4.177],[q,2.306,4.177],.012,GILT,BRASS,m=8)
         b.lathe([q,1.132,4.177],[(0,.009),(.024,.062),(.288,.063),(.33,.024),(.395,.01)],
-                'cc934c',BRASS,18)
+                'cc934c',BRASS,26)
+        # A sheave at the crown carries the fall of the weight back to the case.
+        b.box([q,2.384,4.107],[.114,.146,.051],MOGI,WOOD,bevel=.006)
+        b.rod([q,2.352,4.094],[q,2.352,4.215],.019,'a8753d',BRASS,m=16,cap=True)
+        b.rod([q,2.352,4.148],[q,2.352,4.196],.064,'c89752',BRASS,m=24,cap=True)
+        b.ring([q,2.352,4.199],.048,.006,GILT,BRASS,24,5,rx(pi/2))
+        b.rod([q-s*.056,2.35,4.181],[q-s*.056,2.001,4.168],.006,'ba8b57',ROPE,m=6)
+        b.rod([q-s*.056,2.001,4.168],[q-s*.207,1.874,4.157],.006,'ba8b57',ROPE,m=6)
+        b.rod([q-s*.207,1.874,4.062],[q-s*.207,1.874,4.17],.016,'af7445',BRASS,m=12,cap=True)
+        for y in [1.172,1.215,1.375,1.408]:
+            b.rod([q,y,4.177],[q,y+.012,4.177],.067,'835732',BRASS,m=24,cap=True)
     for x in np.linspace(-.358,.358,17):
         b.box([x,.934+.187*(1-cos(x*1.68)),4.123],[.01,.053 if abs(x)<.001 else .024,.059],
               GILT,BRASS,a=rz(x*1.68))
@@ -397,36 +422,383 @@ def _puzzle(b,p,mode):
 
 
 def _model_ship(b,x,y,z,s=1):
-    # A small carved kitamaebune in the round. Mast, shrouds and seven sail gores.
+    """Small Kitamaebune. The timbers, covers and footropes run to both rails."""
     with b.at([x,y,z]):
-        for i in TWO:
-            b.box([.25*s*i,.044*s,0],[.067*s,.088*s,.293*s],BROWN,WOOD)
-        for d in TWO:
-            arr=[]
-            for v in [0,.2,.5,.8,1]:
-                arr.append([[(u-.5)*s*(.699+.469*v),
-                             s*(.06+.238*v+(.15*v+.018)*abs(2*u-1)**2),
-                             s*d*(.084+.085*v)*(.124+.876*(sin(pi*u)**.48))]
-                            for u in np.linspace(0,1,19)])
-            b.grid(arr,'ae6435',WOOD)
-            for row in arr:b.tube(row,.009*s,'60311b',WOOD,m=5)
-            if d<0:track=arr[-1]
-            else:b.grid([track,arr[-1]],'cb9660',WOOD)
-        b.rod([0,.19*s,0],[0,1.016*s,0],.014*s,MOGI,WOOD,s=.009*s,m=10)
-        b.rod([-.363*s,.94*s,0],[.363*s,.94*s,0],.012*s,MOGI,WOOD,m=8)
-        for i in range(7):
-            arr=np.array([[[(i-3.5+u)*.087,.423+.507*v,.069*sin(pi*v)+.008*sin(pi*u)]
-                           for u in (0,.5,1)] for v in np.linspace(0,1,8)])*s
-            b.grid(arr,C('f2e6cc')*(.96+.035*(i%2)),CLOTH)
-            b.tube(arr[:,0,:],.003*s,'876242',ROPE,5)
-        for i in TWO:
-            b.rod([0,.98*s,0],[i*.528*s,.41*s,0],.004*s,'5c4635',ROPE,m=5)
-            b.rod([0,.94*s,0],[.182*s*i,.286*s,-.142*s],.004*s,'5c4635',ROPE,m=5)
+        def station(u,v,t):
+            # Broad stern on the left; the bow has a steeper rise and narrow stem.
+            belly=.152+.848*max(0,sin(pi*u))**.521
+            breadth=(.065+.091*v)*belly*(1.116-.179*u)
+            return s*V((u-.5)*(.805+.369*v),
+                       .067+.226*v+(.121*v+.014)*abs(2*u-1)**2+.047*v*u**5,
+                       breadth*t)
+        b.box([0,.016*s,0],A([.874,.032,.336])*s,BROWN,WOOD,bevel=.007*s)
+        b.box([0,.035*s,0],A([.811,.017,.311])*s,ASH,WOOD,bevel=.004*s)
+        for u in [.233,.767]:
+            k=station(u,0,0)
+            b.box(k-Y*.012*s,A([.056,.04,.284])*s,MOGI,WOOD)
+            for t in TWO:
+                b.beam(k+V(0,-.018,.116*t)*s,station(u,.246,t),.039*s,.032*s,ASH,WOOD,up=X)
+        us=np.linspace(0,1,25)
+        for t in TWO:
+            # Lapstrakes, dark rubbing rail and shaped ribs, not printed seams.
+            def row(v):return A([station(u,v,t) for u in us])
+            for i,c in enumerate(['51332c','7d3b27','98522e','b16a3a','8c4a30']):
+                a,b0=row(i*.2),row((i+1)*.2)
+                b.grid([a,b0]if t<0 else [b0,a],c,WOOD)
+                b.tube(b0,.006*s,BROWN,WOOD,m=5)
+            b.tube(row(1)+Y*.005*s,.013*s,'673725',WOOD,m=8)
+            for u in np.linspace(.086,.923,14):
+                p=station(u,.094,t)
+                q=station(u,.986,t)
+                b.beam(p,q,.01*s,.011*s,HINOKI,WOOD)
+            for u in np.linspace(.115,.891,10):
+                p=station(u,.998,t)
+                b.rod(p,p+Y*.048*s,.006*s,BROWN,WOOD,m=6)
+            b.tube(row(1)+Y*.05*s,.006*s,MOGI,WOOD,m=6)
+        for u in [0,1]:
+            b.grid([[station(u,v,t) for t in TWO] for v in [0,.25,.5,.75,1]],ASH,WOOD)
+            b.beam(station(u,0,0),station(u,1,0)+Y*.093*s,.024*s,.046*s,MOGI,WOOD)
+        for i in range(9):
+            l,r=i*2/9-1,(i+1)*2/9-1
+            b.grid([[station(u,1,t) for u in us] for t in [l,r]],
+                   C('ca9360')*(.971+.046*(i%2)),WOOD)
+        b.grid([[station(u,0,t) for u in us] for t in [1,-1]],MOGI,WOOD)
+        b.tube([station(u,0,0) for u in us],.011*s,BROWN,WOOD,m=6)
+        # Rudder and the aft deckhouse with lattice shutters.
+        b.beam(V(-.481,.123,0)*s,V(-.573,.421,0)*s,.071*s,.026*s,'573524',WOOD)
+        b.beam(V(-.552,.426,0)*s,V(-.323,.357,0)*s,.021*s,.02*s,MOGI,WOOD)
+        b.box(V(-.345,.378,0)*s,V(.201,.125,.186)*s,MOGI,WOOD,bevel=.005*s)
+        for t in TWO:
+            b.box(V(-.345,.391,t*.093)*s,V(.177,.059,.01)*s,BROWN,WOOD)
+            for x0 in np.linspace(-.427,-.263,6):
+                b.box(V(x0,.388,t*.099)*s,V(.009,.078,.009)*s,HINOKI,WOOD)
+        b.box(V(-.345,.446,0)*s,V(.231,.021,.238)*s,ASH,WOOD,bevel=.006*s)
+        for x0 in [-.152,.132,.313]:
+            y0=station(.5+x0/1.174,1,0)[1]
+            b.box([x0*s,y0+.009*s,0],V(.136,.039,.164)*s,'6e412b',WOOD)
+            for i in range(-2,3):
+                b.box([x0*s,y0+.029*s,.031*i*s],V(.126,.011,.026)*s,HINOKI,WOOD)
+        # Square yard, mast foot, sheave and boltrope. The billow has vertical
+        # seams and a slight twist so the sail also reads edge-on from the aisle.
+        b.rod(Y*.284*s,Y*1.091*s,.017*s,MOGI,WOOD,s=.009*s,m=16)
+        b.rod(Y*.299*s,Y*.36*s,.042*s,COPPER,BRASS,s=.031*s,m=18,cap=True)
+        b.rod(Y*1.066*s,Y*1.095*s,.017*s,GILT,BRASS,m=14,cap=True)
+        def sail(u,v):
+            x0=(u-.5)*(.541+.176*v)
+            bulge=sin(v*pi)
+            return s*V(x0,.482+.526*v+.017*sin(pi*u)*(v-1),
+                       .028+.122*bulge+.011*sin(pi*9*u)**2*bulge+.061*x0)
+        for v in [0,1]:
+            b.rod(sail(-.092,v),sail(1.092,v),.011*s,MOGI,WOOD,m=12,cap=True)
+            b.rod(sail(.5,v),sail(.5,v)-Z*.031*s,.014*s,HINOKI,WOOD,m=8)
+        for i in range(9):
+            q=np.array([[sail((i+u)/9,v) for u in [0,.5,1]] for v in np.linspace(0,1,11)])
+            b.grid(q,C('f1e6cc')*(.973+.024*(i%2)),CLOTH)
+            b.tube(q[:,0,:],.0031*s,'b09970',ROPE,m=5)
+            if i==8:b.tube(q[:,-1,:],.0031*s,'b09970',ROPE,m=5)
+        for t in TWO:
+            for j in [0,1]:
+                b.rod(Y*1.065*s,station(.044 if j==0 else .952,1,t),.0037*s,'674831',ROPE,m=5)
+                b.rod(sail(j,0),station(.243+.496*j,1,t),.0034*s,'81613b',ROPE,m=5)
+                b.rod(sail(j,1),station(.055+.875*j,1,t),.0031*s,'745134',ROPE,m=5)
+            b.rod(Y*1.075*s,sail(0 if t<0 else 1,1),.004*s,BROWN,ROPE,m=6)
+            # Shrouds and ratlines aft of the cloth, ending at the gunwale.
+            a=station(.166,1,t)
+            c=station(.284,1,t)
+            top=V(-.198,.993,.012)*s
+            b.rod(a,top,.004*s,BROWN,ROPE,m=6)
+            b.rod(c,top,.004*s,BROWN,ROPE,m=6)
+            for q in np.linspace(.056,.729,10):
+                b.rod(a*(1-q)+top*q,c*(1-q)+top*q,.0028*s,'97754c',ROPE,m=5)
 
 
-def _instrument(b,j):
+def _brass_ball(b,p,r,c=GILT,m=24):
+    # Single poles, avoiding the stack of collapsed triangles at lathe caps.
+    v=np.linspace(-pi/2,pi/2,11)[1:-1,None]
+    u=tau*np.arange(m)[None,:]/m
+    n=np.stack([np.cos(v)*np.cos(u),np.broadcast_to(np.sin(v),(len(v),m)),
+                np.cos(v)*np.sin(u)],axis=2).reshape(-1,3)
+    last=len(n)-m
+    i=np.arange(m)
+    j=(i+1)%m
+    faces=[np.column_stack((i*0+len(n),i,j)),
+           np.column_stack((i*0+len(n)+1,last+j,last+i))]
+    for t in range(0,last,m):
+        faces.extend([np.column_stack((i,i+m,j))+t,np.column_stack((j,i+m,j+m))+t])
+    n=np.vstack([n,-Y,Y])
+    b.add(n*r+p,np.vstack(faces),c,BRASS,normals=n)
+
+
+def _hand_crank(b,p,r,stroke,handle,c=GILT):
+    with b.at(p,rz(-.914)):
+        b.rod(-Z*.014,Z*.024,r,c,BRASS,m=16,cap=True)
+        b.beam(O,Y*stroke,r*1.33,r*.758,c,BRASS)
+        b.rod(Y*stroke-Z*.015,Y*stroke+Z*handle,r*.451,c,BRASS,m=10,cap=True)
+        b.rod(Y*stroke+Z*.018,Y*stroke+Z*handle,r*.701,MOGI,WOOD,s=r*.91,m=16,cap=True)
+
+
+def _electrostatic(b):
+    """Twin influence plates, neutralising brushes and two foil-clad Leyden jars.
+    A teaching model, distinct from the Benkichi device in the inner shop.
+    """
+    b.box([0,.023,0],[.774,.046,.457],BROWN,WOOD,bevel=.009)
+    b.box([0,.054,0],[.752,.027,.437],ASH,WOOD,bevel=.006)
+    centre=Y*.464
+    for s in TWO:
+        # Glass, a turned perimeter and individual tinfoil sectors on the outside.
+        z=s*.034
+        with b.at(centre+Z*z,0 if s>0 else pi):
+            b.rod(-Z*.004,Z*.004,.311,'9bc4cd',GLASS,m=52,cap=True)
+            b.ring(O,.308,.007,'8eb2ab',METAL,48,5,rx(pi/2))
+            for i in range(20):
+                a=tau*(i+.079*s)/20
+                with b.at([0,0,.006],rz(a)):
+                    b.grid([[[-.012,.184,0],[.012,.184,0]],
+                            [[-.021,.201,0],[.021,.201,0]],
+                            [[-.021,.266,0],[.021,.266,0]],
+                            [[-.013,.282,0],[.013,.282,0]]],
+                           ('c2d0ca' if i%2 else 'b6c8ca') if s>0 else '819fa3',METAL,n=Z)
+            b.rod(O,Z*.051,.049,COPPER,BRASS,s=.039,m=24,cap=True)
+            b.rod(Z*.046,Z*.076,.026,GILT,BRASS,m=24,cap=True)
+            with b.at(Z*.056,rz(.826)):
+                b.rod(-X*.235,X*.235,.009,GILT,BRASS,m=8)
+                for t in TWO:
+                    b.rod(X*.231*t,X*.231*t-Z*.023,.014,COPPER,BRASS,m=12,cap=True)
+                    for dx in [-.009,0,.009]:
+                        x=.231*t+dx
+                        b.rod([x,0,-.021],[x-.012*t,0,-.048],.0035,'67433a',METAL,m=6)
+        # Rear post is behind the drive pulley.
+        x=.283*s
+        b.lathe([x,.066,.133],[(0,.064),(.013,.071),(.203,.071),(.223,.069),
+                               (.232,.048),(.263,.047)],'98c8b8',GLASS,m=28)
+        b.rod([x,.079,.133],[x,.23,.133],.073,'a4aaa5',METAL,m=28,cap=True)
+        for y in [.078,.218,.321]:
+            b.rod([x,y,.133],[x,y+.013,.133],.079 if y<.27 else .058,GILT,BRASS,m=28,cap=True)
+        b.rod([x,.226,.133],[x,.429,.133],.009,GILT,BRASS,m=10)
+        b.rod([x,.332,.133],[x,.367,.133],.037,BROWN,WOOD,s=.023,m=20,cap=True)
+        b.tube([[x,.414,.133],[s*.361,.454,.091],[s*.361,.464,0],
+                [s*.361,.466,-.069]],.012,GILT,BRASS,m=8)
+        for side in TWO:
+            b.rod([s*.353,.464,side*.069],[s*.236,.464,side*.069],.008,GILT,BRASS,m=8)
+            for p in range(6):
+                xx=s*(.254+.012*p)
+                b.rod([xx,.464,side*.069],[xx,.464,side*.045],.003,'ddb561',BRASS,m=5)
+        _brass_ball(b,V(x,.413,.133),.026,COPPER,14)
+        # The split brass terminals rise above the collectors. Leave an air gap.
+        end=V(s*.072,.764,.126)
+        b.rod([x,.413,.133],end,.01,GILT,BRASS,m=10)
+        _brass_ball(b,end,.047,'eab963')
+        b.rod([s*.361,.069,0],[s*.361,.46,0],.02,MOGI,WOOD,s=.015,m=16)
+        for y in [.068,.396]:
+            b.rod([s*.361,y,0],[s*.361,y+.029,0],.025,GILT,BRASS,m=16,cap=True)
+    b.rod(centre-Z*.188,centre+Z*.143,.016,GILT,BRASS,m=16)
+    b.box([0,.262,-.175],[.077,.398,.047],MOGI,WOOD,bevel=.009)
+    for y in [.086,.431]:
+        b.box([0,y,-.174],[.091,.045,.067],COPPER,BRASS,bevel=.005)
+    b.rod([0,.464,-.213],[0,.464,-.148],.046,MOGI,WOOD,m=24,cap=True)
+    # Belt reduction, crank and two pulleys on the rear side.
+    for x,y,r in [(0,.464,.026),(.145,.192,.103)]:
+        b.rod([x,y,-.158],[x,y,-.221],r,'995632',WOOD,m=24,cap=True)
+        b.ring([x,y,-.196],r,.006,'573934',ROPE,28,5,rx(pi/2))
+    for x0,y0,x1,y1 in [(-.026,.459,.045,.166),(.018,.483,.221,.26)]:
+        b.rod([x0,y0,-.196],[x1,y1,-.196],.005,'573934',ROPE,m=6)
+    b.box([.145,.138,-.133],[.051,.144,.046],ASH,WOOD,bevel=.004)
+    with b.at([.145,.192,-.222],pi):_hand_crank(b,O,.019,.071,.072)
+    b.box([0,.233,.123],[.041,.339,.039],MOGI,WOOD,bevel=.006)
+    b.rod([0,.392,.123],[0,.464,.123],.021,COPPER,BRASS,m=16)
+    b.rod(centre+Z*.101,centre+Z*.156,.031,GILT,BRASS,m=24,cap=True)
+
+
+def _benkichi(b):
+    """Enlarged shop model, based on the Ishikawa Prefectural History Museum
+    photograph of the rotary interrupter attributed to Ono Benkichi, GI00322.
+    https://www.ishikawa-rekihaku.jp/collection/detail.php?cd=GI00322
+    """
+    wood='974830'
+    metal='604332'
+    for y,w,h,d,c in [(.019,.829,.038,.578,BROWN),(.042,.816,.028,.568,wood),
+                      (.071,.751,.039,.516,MOGI),(.246,.677,.335,.45,wood),
+                      (.408,.689,.027,.457,BROWN),(.428,.696,.036,.469,wood)]:
+        b.box([0,y,0],[w,h,d],c,WOOD,bevel=.009)
+    for s in TWO:
+        b.box([s*.325,.246,0],[.024,.324,.454],BROWN,WOOD)
+        for t in TWO:
+            q=V(s*.245,.446,t*.159)
+            b.rod(q,q+.012*Y,.032,metal,BRASS,m=24,cap=True)
+            b.rod(q+.008*Y,q+.061*Y,.02,metal,BRASS,s=.016,m=16,cap=True)
+            _brass_ball(b,q+.063*Y,.019,metal,16)
+        b.box([0,.453,s*.064],[.139,.016,.112],metal,BRASS,bevel=.004)
+        b.box([0,.553,s*.048],[.083,.223,.033],metal,BRASS,bevel=.008)
+        b.rod([0,.477,s*.064],[0,.477,s*.076],.018,COPPER,BRASS,m=20,cap=True)
+        for dx in TWO:
+            b.rod([dx*.048,.458,s*.098],[dx*.048,.467,s*.098],.009,COPPER,BRASS,m=10,cap=True)
+    with b.at([0,.666,0]):
+        b.rod(-Z*.024,Z*.024,.197,'49332e',METAL,m=64,cap=True)
+        for i in range(24):
+            with b.at(O,rz(tau*i/24)):
+                b.box([0,.192,0],[.026,.014,.052],'d4a960',BRASS)
+        for s in TWO:
+            for i,r in enumerate([.085,.121,.164,.187]):
+                b.ring([0,0,.023*s],r,.006,metal if i<3 else '74543b',BRASS,48,6,rx(pi/2))
+            b.rod([0,0,s*.031],[0,0,s*.072],.042,metal,METAL,m=24,cap=True)
+            b.rod([0,0,s*.067],[0,0,s*.086],.028,COPPER,BRASS,m=24,cap=True)
+        _hand_crank(b,[0,0,.097],.022,.078,.112,metal)
+        arc=np.linspace(-1.385,1.017,24)
+        b.tube([[.216*cos(t),.216*sin(t),0]for t in arc],.011,metal,BRASS,m=10,cap=True)
+        b.rod([.113,.184,0],[.101,.166,0],.014,'cdac67',BRASS,m=12,cap=True)
+        b.rod([.042,-.221,0],[.043,-.169,0],.017,metal,BRASS,m=12,cap=True)
+
+
+def _bellows_camera(b):
+    """Cherry wood field camera, rising front and a tapered leather bellows."""
+    # Hinged tripod feet, brass slide shoes and folding spreaders.
+    for angle in [pi,-1.113,1.113]:
+        with b.at(O,angle):
+            b.rod([0,0,.225],[0,.018,.225],.019,'714330',WOOD,m=16,cap=True)
+            b.rod([0,.013,.225],[0,.041,.208],.016,'613a2e',WOOD,s=.02,m=12,cap=True)
+            b.beam([0,.027,.219],[0,.246,.079],.036,.026,ASH,WOOD,bevel=.004)
+            b.beam([0,.051,.204],[0,.063,.197],.044,.034,GILT,BRASS)
+            for s in TWO:
+                b.beam([s*.018,.166,.131],[s*.026,.306,.047],.017,.029,HINOKI,WOOD)
+                b.rod([s*.028,.182,.124],[s*.044,.182,.124],.009,GILT,BRASS,m=10,cap=True)
+            b.rod([0,.16,.139],[0,.205,0],.006,GILT,BRASS,m=8)
+    b.rod([0,.193,0],[0,.324,0],.025,COPPER,BRASS,m=24,cap=True)
+    b.lathe(O,[(.284,.046),(.292,.079),(.313,.092),(.324,.092),(.328,.064)],MOGI,WOOD,m=32)
+    b.box([0,.33,0],[.423,.026,.39],MOGI,WOOD,bevel=.007)
+    for s in TWO:
+        b.box([s*.152,.357,.036],[.068,.034,.432],ASH,WOOD,bevel=.004)
+        b.box([s*.152,.375,.036],[.036,.008,.422],GILT,BRASS)
+        for z in np.linspace(-.128,.227,20):
+            b.box([s*.152,.381,z],[.028,.007,.006],'875631',BRASS)
+        # Geared focus shaft, milled knobs and guide screws.
+        b.rod([.16*s,.399,.153],[.257*s,.399,.153],.009,'6c4f31',BRASS,m=10)
+        b.rod([.216*s,.399,.153],[.245*s,.399,.153],.031,GILT,BRASS,m=24,cap=True)
+        for n in range(12):
+            a=n*tau/12
+            p=V(.216*s,.399+.031*cos(a),.153+.031*sin(a))
+            b.rod(p,p+X*.029*s,.0036,'985827',BRASS,m=5)
+    # Dark slide in the back standard, a folding carrying handle and ground glass.
+    b.box([0,.555,-.146],[.479,.42,.055],ASH,WOOD,bevel=.009)
+    b.box([0,.561,-.177],[.427,.357,.023],BROWN,WOOD,bevel=.005)
+    b.box([0,.56,-.191],[.367,.307,.012],'8e9581',GLAZE)
+    for s in TWO:
+        b.box([0,.56+.051*s,-.199],[.36,.004,.004],'cec7a8',PLAIN)
+        b.box([s*.061,.56,-.2],[.004,.304,.004],'cec7a8',PLAIN)
+        b.rod([s*.218,.591,-.176],[s*.218,.591,-.212],.017,GILT,BRASS,m=12,cap=True)
+        b.box([s*.112,.766,-.141],[.044,.018,.047],COPPER,BRASS)
+    b.tube([[-.112,.766,-.141],[-.082,.809,-.141],[.082,.809,-.141],
+            [.112,.766,-.141]],.012,BROWN,WOOD,m=9,fac=3)
+    # Independent faces on front/back slopes keep the fold line sharp at oblique angles.
+    def fold(t,peak):
+        x=.193-.051*t+.017*peak
+        y=.164-.04*t+.017*peak
+        r=.024-.005*t
+        z=-.122+.256*t
+        return A([[-x+r,-y,z],[x-r,-y,z],[x,-y+r,z],[x,y-r,z],[x-r,y,z],
+                  [-x+r,y,z],[-x,y-r,z],[-x,-y+r,z],[-x+r,-y,z]])+Y*.56
+    last=fold(0,0)
+    for i in range(20):
+        row=fold((i+1)/20,1-i%2)
+        for q in range(8):
+            b.grid([row[q:q+2],last[q:q+2]],'754133' if i%2 else '422628',SILK)
+        last=row
+    # Front standard, brass rise slots, and threaded portrait objective.
+    b.box([0,.558,.149],[.388,.362,.042],ASH,WOOD,bevel=.008)
+    b.box([0,.561,.172],[.305,.269,.024],MOGI,WOOD,bevel=.006)
+    for s in TWO:
+        b.box([s*.177,.545,.173],[.022,.319,.014],GILT,BRASS)
+        b.box([s*.177,.62,.181],[.007,.159,.005],BROWN,METAL)
+        b.rod([s*.177,.57,.177],[s*.177,.57,.211],.014,'dca54d',BRASS,m=14,cap=True)
+        b.beam([s*.173,.378,.246],[s*.176,.606,.18],.018,.012,COPPER,BRASS)
+        for t in TWO:
+            b.rod([s*.132,.56+.109*t,.181],[s*.132,.56+.109*t,.192],.009,GILT,BRASS,m=10,cap=True)
+    with b.at([0,.56,.178],rx(pi/2)):
+        b.lathe(O,[(0,.116),(.009,.121),(.021,.121),(.026,.102),
+                   (.035,.083),(.109,.083),(.117,.102),(.146,.106),(.159,.098),
+                   (.16,.079)],'daa24f',BRASS,m=36)
+        for y,r in [(.024,.108),(.048,.085),(.094,.085),(.126,.104),(.147,.106)]:
+            b.rod([0,y,0],[0,y+.007,0],r,'915633',BRASS,m=28)
+        # A recessed pupil and one optical surface. Stacking opaque end caps
+        # here causes a fan of dark fragments when the camera turns sideways.
+        b.lathe(O,[(.157,.08),(.164,.078),(.164,.068),(.149,.063)],'342d2c',METAL,m=36)
+        b.lathe(O,[(.149,.066),(.158,.059),(.163,.043),(.165,.035)],'355864',GLAZE,m=36)
+        b.rod(Y*.142,Y*.165,.035,'1f303b',GLAZE,m=36,cap=True)
+        b.ring(Y*.163,.074,.0035,'edc678',BRASS,36,5)
+        b.rod([-.09,.071,0],[-.116,.071,0],.011,COPPER,BRASS,m=14)
+        b.rod([-.106,.071,0],[-.121,.071,0],.022,GILT,BRASS,m=16,cap=True)
+
+
+def _drum(b):
+    """Taiko with a convex lacquer shell and a crank-driven pair of beaters."""
+    b.box([0,.021,0],[.684,.042,.467],BROWN,WOOD,bevel=.009)
+    b.box([0,.05,0],[.657,.024,.443],ASH,WOOD,bevel=.005)
+    for s in TWO:
+        x=s*.248
+        b.box([x,.08,0],[.107,.057,.404],MOGI,WOOD,bevel=.009)
+        b.box([x,.343,-.024],[.05,.497,.061],ASH,WOOD,bevel=.006)
+        for t in TWO:
+            b.beam([x,.102,t*.161],[x,.319,-.024],.029,.038,HINOKI,WOOD,up=X,bevel=.004)
+        b.rod([x,.581,-.024],[s*.183,.581,-.024],.024,GILT,BRASS,m=14)
+        b.rod([s*.225,.576,-.024],[s*.274,.576,-.024],.058,'9c532a',WOOD,m=24,cap=True)
+        b.rod([x,.576,-.024],[s*.286,.576,-.024],.027,COPPER,BRASS,m=18,cap=True)
+        b.rod([x,.327,.012],[x,.327,.033],.016,GILT,BRASS,m=12,cap=True)
+    with b.at([0,.584,-.025],rx(pi/2)):
+        b.lathe(O,[(-.137,.171),(-.113,.183),(-.062,.198),(0,.202),
+                   (.062,.198),(.113,.183),(.137,.171)],'a64029',URUSHI,m=44)
+        for s in TWO:
+            b.rod(Y*.131*s,Y*.148*s,.172,'efcd9d',SILK,m=44,cap=True)
+            b.ring(Y*.144*s,.168,.009,'e7bd86',SILK,44,6)
+            b.ring(Y*.117*s,.182,.008,'582c26',WOOD,40,6)
+            for i in range(20):
+                a=(i+.25*s)*tau/20
+                p=V(.154*cos(a),.146*s,.154*sin(a))
+                b.rod(p,p+Y*.009*s,.0086,'633226',METAL,s=.007,m=8,cap=True)
+        # The lacing follows the curve rather than entering the bulging shell.
+        for i in range(32):
+            side=1 if i%2 else -1
+            points=[]
+            for u,r in [(0,.186),(.263,.202),(.5,.211),(.737,.202),(1,.186)]:
+                a=(i+u)*tau/32
+                points.append([r*cos(a),side*(.123-u*.246),r*sin(a)])
+            b.tube(points,.0057,'dabd85',ROPE,m=5)
+    # Countershaft, escapement wheel and paired off-centre crank pins.
+    b.rod([-.301,.209,-.014],[.298,.209,-.014],.016,COPPER,BRASS,m=16)
+    for s in TWO:
+        x=s*.132
+        b.box([x,.139,-.014],[.037,.149,.052],ASH,WOOD,bevel=.005)
+        b.rod([x,.23,-.038],[x,.23,.224],.013,COPPER,BRASS,m=12)
+        with b.at([x,.23,.173],rz(.53*s)):
+            b.rod(-Z*.024,Z*.021,.08,'d79e51',BRASS,m=32,cap=True)
+            b.rod(Z*.021,Z*.024,.063,MOGI,WOOD,m=28,cap=True)
+            b.rod(Z*.024,Z*.031,.021,GILT,BRASS,m=16,cap=True)
+            for j in range(14):
+                with b.at(O,rz(tau*j/14)):
+                    b.box([0,.081,0],[.017,.018,.035],HINOKI,WOOD)
+            b.rod([0,.045,.023],[0,.045,.061],.011,GILT,BRASS,m=10,cap=True)
+        # Link from eccentric pin to pivot, then a lever and a turned beater.
+        q=V(x-.045*sin(.53*s),.23+.045*cos(.53*s),.227)
+        pivot=V(.189*s,.364,.191)
+        tip=V(s*.081,.589+.042*s,.158 if s>0 else .192)
+        b.beam(q,pivot,.019,.018,COPPER,BRASS)
+        b.beam([s*.248,.301,.006],pivot,.029,.023,ASH,WOOD)
+        b.rod(pivot-Z*.032,pivot+Z*.027,.023,GILT,BRASS,m=14,cap=True)
+        b.rod(pivot,tip,.011,HINOKI,WOOD,s=.017,m=12)
+        _brass_ball(b,tip,.03,'e1af6f',18)
+    # Common drive wheel linking the two eccentric disks.
+    b.rod([0,.23,-.029],[0,.23,.217],.014,COPPER,BRASS,m=12,cap=True)
+    b.rod([0,.23,.151],[0,.23,.192],.042,COPPER,BRASS,m=24,cap=True)
+    b.rod([0,.23,.19],[0,.23,.211],.022,GILT,BRASS,m=18,cap=True)
+    for i in range(8):
+        with b.at([0,.23,.17],rz(tau*i/8+.185)):
+            b.box([0,.044,0],[.014,.016,.033],'d69b50',BRASS)
+    b.rod([-.029,.208,-.014],[.029,.208,-.014],.038,MOGI,WOOD,m=16,cap=True)
+    with b.at([.298,.209,-.014],pi/2):
+        _hand_crank(b,O,.014,.081,.061)
+
+
+def _instrument(b,j,compact=False):
     if j==0:
-        _model_ship(b,0,0,0,1.049)
+        _model_ship(b,0,0,0,.811 if compact else 1.049)
     elif j==1:
         # Orbits and gimbals.
         b.lathe(O,[(0,.18),(.037,.211),(.065,.094),(.27,.054),(.351,.152)],ASH,WOOD,30)
@@ -455,39 +827,9 @@ def _instrument(b,j):
             h=.157 if x<0 else .377
             b.rod([x,h,.168],[x,.715,.168],.005,GILT,BRASS,m=7)
             b.rod([x,h,.168],[x,h+.186,.168],.031,'be8438',BRASS,m=16,cap=True)
-    elif j==3:
-        # Acoustic drum, tension lacings and beating arms.
-        for s in TWO:
-            b.beam([s*.236,.0,0],[-s*.191,.56,0],.044,.049,MOGI,WOOD)
-            b.box([s*.234,.025,0],[.095,.05,.361],BROWN,WOOD)
-            b.rod([s*.314,.186,.162],[s*.12,.4,.182],.011,HINOKI,WOOD,m=9)
-        b.rod([0,.612,-.121],[0,.612,.136],.228,'9c3d29',URUSHI,m=30,cap=True)
-        b.rod([0,.612,.136],[0,.612,.149],.222,'f2d2a4',SILK,m=30,cap=True)
-        for j in range(20):
-            q=lambda a,z:[.23*sin(a*tau/20),.612+.23*cos(a*tau/20),z]
-            b.rod(q(j,-.114),q(j+.5,.136),.009,PINE,ROPE,m=6)
-            b.rod(q(j+.5,.136),q(j+1,-.114),.009,PINE,ROPE,m=6)
-            b.rod(q(j,.126),q(j,.157),.012,BROWN,METAL,m=7,cap=True)
-    elif j==4:
-        for x in [-.234,.234]:
-            b.lathe([x,0,0],[(0,.11),(.022,.11),(.37,.054),(.565,.081),(.589,.085),(.645,.046)],
-                    'b0662a',BRASS,22)
-            b.ellipsoid([x,.638,0],[.11]*3,'d5a94e',BRASS,18,9)
-            b.tube([(x,.672,0),(x,.866,0),(x*.39,.866,0)],.014,GILT,BRASS,m=8,cap=True)
-        b.ring([0,.363,0],.23,.043,IRON,METAL,34,6,rx(pi/2))
-        for i in range(10):
-            a=i*pi/5
-            b.rod([0,.363,0],[.204*cos(a),.363+.204*sin(a),0],.012,'92643f',WOOD,m=6)
-    elif j==5:
-        # Bellows camera.
-        for s in TWO:
-            b.box([.154*s,.027,0],[.055,.054,.592],MOGI,WOOD)
-        for z in [-.172,.17]:
-            b.box([0,.264,z],[.502,.451,.061],ASH,WOOD,bevel=.013)
-        for z in np.arange(-.143,.165,.026):
-            b.box([0,.282,z],[.372,.34,.034],'503630',SILK,bevel=.011)
-        for z,r in [(.181,.117),(.23,.092),(.302,.115),(.322,.087)]:
-            b.rod([0,.282,z],[0,.282,z+.057],r,GILT if z<.31 else IRON,BRASS,m=25,cap=True)
+    elif j==3:_drum(b)
+    elif j==4:_electrostatic(b)
+    elif j==5:_bellows_camera(b)
     else:
         # Free-standing pinwheel and a stepped escapement.
         b.box([0,.034,0],[.865,.067,.32],ASH,WOOD)
@@ -584,10 +926,10 @@ def _showcases(b,ring):
             for s in TWO:
                 b.box([s*span*.457,.468,1.038],[.155,.896,.123],'453733',WOOD)
             if i in (0,10):
-                with b.at([0,.866,.521]):_instrument(b,5 if i==0 else 1)
+                with b.at([0,.86,.521]):_instrument(b,5 if i==0 else 1)
                 _card(b,[0,.928,.941],'光学の道具' if i==0 else '星空と暦')
             else:
-                with b.at([0,.866,.481]):_instrument(b,j)
+                with b.at([0,.86,.481]):_instrument(b,j)
                 _card(b,[0,.928,.946],titles[j])
             if i not in [0,3,7,10]:_case(b,[0,.874,.561],span*.753,1.293)
             with b.at([0,2.289,.111]):_print(b,min(span*.741,1.316),.712,i)
@@ -624,7 +966,7 @@ def _showcases(b,ring):
             table(b,O,w,.876,t,HINOKI)
             if case:
                 for j in TWO:
-                    with b.at([j*.411,t,0]):_instrument(b,((i//2)+j)%7)
+                    with b.at([j*.437,t,0]):_instrument(b,((i//2)+j)%7,compact=True)
                 _case(b,[0,t,0],w*.909,1.211,.779)
             else:
                 for j in TWO:
@@ -679,7 +1021,7 @@ def _shop_cabinet(b):
             b.rod([x,y,.521],[x,y,.561],.027,GILT,BRASS,m=8,cap=True)
             b.ring([x,y-.049,.568],.052,.009,'6a4d29',BRASS,16,6,rx(pi/2))
         b.box([0,.859,.531],[2.834,.091,1.148],HINOKI,WOOD,bevel=.014)
-        with b.at([0,.911,.571]):_instrument(b,4)
+        with b.at([0,.9045,.571],-.128):_benkichi(b)
         _card(b,[.949,.979,.893],'起電器')
         _lantern(b,[-1.123,.911,.671],.399)
         b.barrier(0,-.002,3.321,2.536)
@@ -887,7 +1229,7 @@ def _front(b):
     with b.at([13.312,0,38.756],-.196):
         table(b,O,2.448,1.478,.653,MOGI)
         b.box([0,.687,0],[2.529,.091,1.566],'bf4e4b',SILK,bevel=.037)
-        with b.at([0,.738,0]):
+        with b.at([0,.7325,0]):
             _instrument(b,3)
             _case(b,[0,0,0],.778,.956,.578)
             _card(b,[-.923,.064,.314],'からくり実演')
@@ -1017,7 +1359,10 @@ def _port_water(b,key,sea,ground,reach,land='c2bb9f'):
     clipped=geo.intersection(area).buffer(0)
     wet=unary_union([p for p in components(clipped) if p.area>2401])
     wet=wet.buffer(.237).buffer(-.237).simplify(.063).intersection(area)
-    b.slab(area.difference(wet),sea-.71,ground,land,GRAVEL)
+    # The shoreline spans hundreds of metres. Put it in the existing terrain
+    # pass so it cannot force 11–20 mm quantisation on nearby brasswork.
+    with b.at(group='terrain'):
+        b.slab(area.difference(wet),sea-.71,ground,land,GRAVEL)
     b.polygon(wet.buffer(.263),sea,'548493',WATER)
     b.metadata.update(water=sea,waterTint=[.119,.346,.382],followShadow=True)
     return wet
@@ -1299,7 +1644,244 @@ RAIL = '437eac'
 SLIP = '7e888b'
 
 
-def _boat(b,p,a,j,detail=1.,size=1,moored=True):
+def _marine_loft(b,stations,c,k=GLAZE):
+    """Hard chines and clipped corners. Stations are y, half breadth, stern, bow, clip."""
+    sections=[]
+    for y,x,z0,z1,r in stations:
+        sections.append([[-x+r,y,z0],[x-r,y,z0],[x,y,z0+r],[x,y,z1-r],
+                         [x-r,y,z1],[-x+r,y,z1],[-x,y,z1-r],[-x,y,z0+r],[-x+r,y,z0]])
+    a=A(sections)
+    for i in range(8):
+        b.grid(a[:,i:i+2],c,k)
+    f=[[0,j,j+1] for j in range(1,7)]
+    b.add(a[0,:8],f,c,k,normals=-Y)
+    b.add(a[-1,:8],A(f)[:,::-1],c,k,normals=Y)
+
+
+def _portlight(b,l0,r0,l1,r1):
+    """Cast rubber glazing bead on a splayed wheelhouse facet, +Y up."""
+    n=norm(np.cross(r0-l0,l1-l0))
+    h=math.dist(l0,l1)
+    w=min(math.dist(l0,r0),math.dist(l1,r1))
+    def surface(u,v):
+        return (l0*(1-u)+r0*u)*(1-v)+(l1*(1-u)+r1*u)*v
+    def loop(g,d):
+        radius=min(.054,w*.17)
+        x,z=g/w,g/h
+        i,j=radius/w,radius/h
+        uv=[(i,1-z),(1-i,1-z),(1-x,1-j),(1-x,j),(1-i,z),
+            (i,z),(x,j),(x,1-j),(i,1-z)]
+        return A([surface(u,v)+d*n for u,v in uv])
+    rim=loop(.028,.023)
+    b.grid([loop(0,.001),loop(.009,.031),rim],'253439',PLAIN,smoothx=True)
+    b.add(rim[:-1],[[0,j+1,j] for j in range(1,7)],'375364',WINDOW,normals=n)
+    return lambda u,v: surface(u,v)+n*.044
+
+
+def _wheelhouse(b,w,d,length,ca,rim,ob,j,close):
+    # The bridge projects further over the bow at the head than at the sill.
+    # Preserve the two random aerial lengths so the next mooring stays put.
+    _marine_loft(b,[(.145,.509*w,-d*.51,d*.53,.16),(.842,.475*w,-d*.493,d*.467,.127),
+                    (.91,.465*w,-d*.487,d*.448,.116)],ob)
+    _marine_loft(b,[(.881,.506*w,-d*.52,d*.508,.141),(.975,.526*w,-d*.536,d*.528,.155),
+                    (1.008,.525*w,-d*.535,d*.524,.149)],rim)
+    x=.457*w
+    _marine_loft(b,[(.996,x,-.431*d,.311*d,.087),(1.742,x,-.399*d,.479*d,.087)],ob)
+    for s in TWO:
+        left,right=sorted((s*.019,s*(x-.097)))
+        pane=_portlight(b,V(left,1.052,d*.3236),V(right,1.052,d*.3236),
+                        V(left,1.691,d*.4675),V(right,1.691,d*.4675))
+        if close:
+            # Separate crank, wiper arm and blade sitting above the sloping glass.
+            pin=pane(.541,.038)
+            b.rod(pin-Z*.049,pin+Z*.027,.027,IRON,METAL,m=8,cap=True)
+            b.rod(pin+Z*.024,pane(.367,.496)+Z*.016,.011,'222e34',METAL,m=6)
+            b.beam(pane(.265,.168)+Z*.015,pane(.469,.824)+Z*.015,.022,.023,'223037',PLAIN)
+        def side(u,v):
+            y=1.061+.617*v
+            t=(y-.996)/.746
+            a=(-.431+.032*t)*d+.106
+            z=(.311+.168*t)*d-.106
+            return V(s*x,y,a+(z-a)*u)
+        for u,v in [(0,.422),(.454,1)]:
+            if s>0:u,v=v,u
+            _portlight(b,side(u,0),side(v,0),side(u,1),side(v,1))
+        b.box([s*x,1.351,-d*.418],[.071,.708,.081],ob,METAL)
+        if close:
+            b.rod([s*x,1.113,d*.264],[s*(x+.241),1.283,d*.341],.016,IRON,METAL,m=7)
+            b.box([s*(x+.241),1.353,d*.341],[.129,.193,.054],ob,GLAZE,a=.318*s)
+            b.box([s*(x+.234),1.353,d*.311],[.105,.167,.026],IRON,WINDOW,a=.318*s)
+            b.tube([(s*x,1.124,-d*.43),(s*(x+.072),1.124,-d*.43),
+                    (s*(x+.072),1.581,-d*.416),(s*x,1.581,-d*.416)],.017,'abbec3',METAL,6)
+    if close:
+        for s in TWO:
+            # Sliding windows in the aft bulkhead, above the companionway.
+            l,r=sorted((s*.021,s*(x-.101)),reverse=True)
+            _portlight(b,V(l,1.071,-.4278*d),V(r,1.071,-.4278*d),
+                       V(l,1.666,-.4023*d),V(r,1.666,-.4023*d))
+            b.box([s*w*.298,.492,-d*.514],[.047,.649,.089],rim,METAL)
+        b.box([0,.539,-d*.511],[w*.581,.693,.103],C(ob)*.886,GLAZE)
+        b.box([.211*w,.677,-d*.547],[.031,.167,.033],IRON,METAL)
+        for m in range(3):
+            b.box([0,.332+.057*m,-d*.539],[.38*w,.033,.018],rim,METAL)
+        # Louvered access panel on the fore face.
+        with b.at([0,.597,.493*d],rx(-atan2(.063*d,.697))):
+            b.box(O,[w*.631,.316,.049],rim,METAL)
+            b.box([0,0,.021],[w*.594,.271,.033],ob,GLAZE)
+            if j%2:
+                for t in TWO:
+                    b.rod([t*.174,.049,.028],[t*.174,.049,.09],.018,IRON,METAL,m=7)
+                b.rod([-.184,.049,.09],[.184,.049,.09],.017,IRON,METAL,m=7)
+                b.box([0,-.047,.048],[.491*w,.042,.029],rim,METAL)
+            else:
+                for i in range(4):
+                    b.box([0,.049*i-.076,.047],[w*.425,.017,.021],IRON,METAL,a=rx(.357))
+    else:
+        b.box([0,1.346,-d*.419],[w*.644,.586,.049],'334c5a',WINDOW)
+        b.box([0,1.33,-d*.449],[.048,.646,.028],ob,GLAZE)
+    _marine_loft(b,[(1.717,.519*w,-d*.523,d*.539,.121),
+                    (1.764,.599*w,-d*.582,d*.591,.162)],ob)
+    _marine_loft(b,[(1.755,.605*w,-d*.589,d*.595,.163),
+                    (1.898,.606*w,-d*.589,d*.595,.163),
+                    (1.938,.527*w,-d*.52,d*.552,.145)],ca)
+    b.rod([0,1.92,0],[0,2.939,0],.037,PAINT,METAL,s=.027,m=9)
+    b.rod([-.409,2.636,0],[.409,2.636,0],.024,PAINT,METAL,m=7)
+    for s in TWO:
+        b.rod([s*.332,2.511,0],[s*.35,2.992+U(.148,.857),-.103],.009,IRON,METAL,m=5)
+        b.rod([s*.304,2.639,0],[s*.304,2.743,0],.057,
+              'ae4a29' if s<0 else '277251',GLAZE,m=9,cap=True)
+    if j%3:
+        b.rod([0,2.899,0],[0,3.018,0],.127,ob,GLAZE,s=.174,m=16,cap=True)
+        b.rod([0,3.011,0],[0,3.046,0],.169,IRON,METAL,m=16)
+        b.box([0,3.101,0],[.957,.125,.176],ob,GLAZE,a=.296,bevel=.024 if close else 0)
+    else:
+        b.rod([0,2.919,0],[0,3.013,0],.058,'f5d594',GLAZE,m=9,cap=True)
+    if j%3==1 and length<9.5:
+        for s in TWO:
+            b.rod([s*.481*w,.177,-.37*length],[s*.481*w,1.781,-.37*length],.028,PAINT,METAL,m=6)
+        b.box([0,1.791,-.231*length],[1.111*w,.061,.292*length],ca,CLOTH)
+    if not close:return
+    # Through-bolted mast heel and two spreader knees.
+    b.rod([0,1.931,0],[0,2.119,0],.121,ob,GLAZE,s=.055,m=12)
+    for s in TWO:
+        b.rod([0,2.393,0],[s*.258,2.632,0],.017,PAINT,METAL,m=6)
+    # Searchlight with a trunnion, pale reflector glass and rolled rim.
+    with b.at([.182*w,1.938,.289*d],-.184 if j%2 else .126):
+        b.rod(O,Y*.054,.112,IRON,METAL,m=12,cap=True)
+        for s in TWO:
+            b.rod([s*.079,.039,0],[s*.137,.173,0],.019,'b5c6c6',METAL,m=6)
+        b.rod([-.145,.179,0],[.145,.179,0],.031,IRON,METAL,m=8,cap=True)
+        b.rod([0,.179,-.126],[0,.179,.071],.081,ob,GLAZE,s=.135,m=20,cap=True)
+        b.rod([0,.179,.067],[0,.179,.093],.14,IRON,METAL,m=20,cap=True)
+        b.rod([0,.179,.09],[0,.179,.098],.111,'ffdfa2',GLAZE,m=20,cap=True)
+    # Two clips tied through the rail hold a taped rescue ring on the quay side.
+    s=1 if j%5 else -1
+    with b.at([s*(w*.512+.089),.609,-d*.093],rot(s*pi/2)):
+        for t in TWO:
+            b.tube([(t*.145,.271,-.162),(t*.145,.226,.047),(t*.145,.124,.078)],.017,IRON,METAL,6)
+        # Split the torus at the four tape seams instead of overlapping tubes.
+        v=np.linspace(0,tau,9)[None,:]
+        for i in range(4):
+            for a0,a1,m,c in [(0,.421,3,IVORY),(.421,pi/2,5,'eb672d')]:
+                u=np.linspace(i*pi/2+a0,i*pi/2+a1,m+1)[:,None]
+                n=np.stack((np.cos(u)*np.cos(v),np.sin(u)*np.cos(v),
+                            np.broadcast_to(np.sin(v),(m+1,9))),axis=2)
+                centre=.218*np.stack((np.cos(u),np.sin(u),np.zeros_like(u)),axis=2)
+                b.grid(centre+.059*n,c,GLAZE,n=n)
+
+
+def _fish_box(b,p,tint,count,angle):
+    """Open polyethylene fish trays with handholds, ribs and a projecting lip."""
+    with b.at(p,angle):
+        for i in range(count):
+            c=C(tint)*(1.057 if i else 1.)
+            with b.at([0,.212*i,0],.038*i):
+                b.box([0,.021,0],[.414,.044,.519],c,TILE)
+                b.box([0,.046,0],[.368,.012,.475],c*.754,PLAIN)
+                for s in TWO:
+                    b.box([.199*s,.178,0],[.033,.061,.519],c,TILE)
+                    b.box([.207*s,.206,0],[.033,.019,.551],c*1.111,TILE)
+                    b.box([0,.202,.258*s],[.398,.027,.033],c*1.087,TILE)
+                    for t in TWO:
+                        b.box([t*.139,.162,.251*s],[.122,.066,.024],c,TILE)
+                    for z in np.linspace(-.243,.243,6):
+                        b.box([.196*s,.093,z],[.023,.132,.037],c,TILE)
+                    for x in [-.113,0,.113]:
+                        b.box([x,.087,.248*s],[.04,.111,.02],c,TILE)
+                    b.box([0,.13,.248*s],[.389,.027,.024],c,TILE)
+
+
+def _motor(b,length,ca,ob,j):
+    """Tilting outboard on its transom bracket. The raised drive exposes the prop."""
+    with b.at([0,.521,-.5*length]):
+        b.box([0,-.086,-.032],[.334,.279,.145],IRON,METAL)
+        for s in TWO:
+            b.beam([s*.137,-.165,.055],[s*.137,.041,-.218],.058,.108,IRON,METAL,X)
+            b.rod([s*.153,.024,.019],[s*.153,.024,.139],.039,IRON,METAL,m=7,cap=True)
+        b.rod([-.209,-.015,-.119],[.209,-.015,-.119],.065,'9caaa8',METAL,m=10,cap=True)
+        with b.at([0,-.017,-.119],rx(.666 if j%2 else .533)):
+            b.rod([0,-.57,-.237],[0,.111,-.237],.061,'454e5a',METAL,s=.121,m=12)
+            b.box([0,-.107,-.141],[.2,.177,.283],'404e59',METAL)
+            b.box([0,-.376,-.286],[.267,.033,.321],'434f5a',METAL)
+            b.rod([0,-.517,-.043],[0,-.517,-.386],.026,'435967',METAL,s=.083,m=10,cap=True)
+            b.rod([0,-.517,-.36],[0,-.517,-.485],.063,'bdac80',BRASS,s=.033,m=10,cap=True)
+            for n in range(3):
+                with b.at([0,-.517,-.417],rz(tau*n/3)):
+                    b.grid([[[-.021,.029,-.023],[.036,.033,.029]],
+                            [[-.012,.101,-.043],[.094,.081,.033]],
+                            [[.048,.137,-.021],[.089,.119,.009]]],'ab9d81',BRASS)
+        c='394959' if j%3 else '5f747e'
+        _marine_loft(b,[(.004,.163,-.421,-.096,.072),(.102,.233,-.527,-.022,.082),
+                        (.309,.224,-.562,-.025,.082),(.392,.195,-.493,-.056,.079),
+                        (.418,.121,-.425,-.127,.051)],c,METAL)
+        _marine_loft(b,[(.126,.239,-.542,-.017,.086),(.167,.237,-.549,-.016,.085)],ob)
+        for s in TWO:
+            b.box([s*.229,.237,-.271],[.022,.064,.264],ca,METAL)
+            for i in range(4):
+                b.box([s*.185,.109+i*.025,-.068],[.025,.012,.021],'202c34',PLAIN)
+        b.tube([[.145,.063,-.179],[.211,.148,-.038],[.297,.147,.124],
+                [.348,-.082,.176],[.431,-.287,.252]],.016,'25353a',PLAIN,6,2)
+
+
+def _windlass(b,p,c,turns=6):
+    """A port-starboard spindle, double end plates, helical line and brake."""
+    with b.at(p):
+        b.box([0,.025,0],[.519,.064,.308],c,METAL)
+        b.rod([-.289,.205,0],[.296,.205,0],.059,IRON,METAL,m=12,cap=True)
+        b.rod([-.144,.205,0],[.144,.205,0],.093,'967e54',ROPE,m=18)
+        for s in TWO:
+            x=s*.215
+            b.beam([x,.028,.09],[x,.232,0],.05,.147,c,METAL)
+            b.rod([s*.147,.205,0],[s*.18,.205,0],.151,c,METAL,m=22,cap=True)
+            b.rod([s*.24,.205,0],[s*.286,.205,0],.082,'bbc5be',METAL,m=12,cap=True)
+        t=np.linspace(0,1,14*turns+1)
+        a=tau*turns*t
+        b.tube(np.stack([.252*t-.126,.205+.108*np.sin(a),.108*np.cos(a)],axis=1),
+               .021,'cab183',ROPE,m=6)
+        b.rod([.283,.205,0],[.283,.337,.066],.012,IRON,METAL,m=6)
+        b.rod([.273,.337,.066],[.368,.337,.066],.024,'453433',PLAIN,m=8,cap=True)
+
+
+def _coil(b,p,j):
+    # One continuous line. The loose end rests against the outer turn.
+    t=np.linspace(0,1,61)
+    a=t*3.75*tau+.847*j
+    r=.083+.108*t
+    points=np.stack([.89*r*np.cos(a),.016+.018*np.sin(t*pi),1.139*r*np.sin(a)],axis=1)
+    b.tube(points+p,.017,'c59c65',ROPE,m=6,cap=True)
+
+
+def _fender(b,f,s):
+    """Sidewall profile of a used tyre hanging clear of the waterline."""
+    with b.at(f+[s*.112,-.193,0],rz(-s*pi/2)):
+        b.lathe(O,[(-.046,.121),(-.069,.141),(-.059,.181),(-.046,.208),
+                   (.036,.208),(.062,.189),(.071,.141),(.041,.121),
+                   (-.046,.121)],'353d44',PLAIN,m=20)
+        for t in TWO:
+            b.rod([-s*.207,-.112,-.19*t],[-s*.127,.061,-.069*t],.012,'bba078',ROPE,m=6)
+
+
+def _boat(b,p,a,j,detail=1.,size=1,moored=True,yard=False):
     """Fibreglass launch, flared five-strake hull, open stern and raised bow.
     +Z is the bow. Variants include a davit, canopy, open runabout and cabin.
     """
@@ -1317,6 +1899,9 @@ def _boat(b,p,a,j,detail=1.,size=1,moored=True):
             return V(wt*f*s,h*(.805+.374*t**4+.08*cos(t*pi*2)),length*(t-.5))
         gun=[A([hull(t,s) for t in ts])for s in TWO]
         inner=[]
+        close=detail>.7 or yard
+        open_launch=j%4==2
+        deck_colour=['8eadaf','89b9ad','96b6ad'][j%3]
         for s,rail in zip(TWO,gun):
             keel=rail*[.081,0,.859]-Y*.467
             chine=rail*[.738,0,.923]-Y*.201
@@ -1328,7 +1913,11 @@ def _boat(b,p,a,j,detail=1.,size=1,moored=True):
             b.grid([boot,band0],ob,GLAZE)
             b.grid([band0,band1],ca,GLAZE)
             b.grid([band1,rail],ob,GLAZE)
-            b.grid([low,rail],C(ob)*.941,TILE)
+            b.grid([low,rail],deck_colour if open_launch else C(ob)*.941,GLAZE)
+            if close:
+                for i in range(1,len(ts)-1,2):
+                    b.beam(low[i],rail[i],.038,.049,C(deck_colour)*1.129,GLAZE,Z)
+                b.tube((low*.466+rail*.534)*[.982,1,1],.029,C(deck_colour)*1.093,GLAZE,m=5)
             b.tube(rail,.047,'414d59',METAL,m=6)
             inner.append(low)
             if detail>.6:
@@ -1337,20 +1926,34 @@ def _boat(b,p,a,j,detail=1.,size=1,moored=True):
             if j%4!=2:
                 c0=.642 if j%5 else .534
                 guard=[]
-                for t in np.linspace(c0,1.,5):
+                for t in np.linspace(c0,1.,6 if close else 5):
                     q=hull(t,s)
-                    b.rod(q,q+Y*.384,.018,'aeb9bb',METAL,m=5)
-                    guard.append(q+Y*.384)
-                b.tube(guard,.022,'b9c4bd',METAL,m=6)
+                    top=q*.985+Y*(.379+.064*sin(pi*(t-c0)/(1-c0)))
+                    b.rod(q,top,.016,'b6c4c7',METAL,m=7 if close else 5)
+                    if close:
+                        b.rod(q,q+Y*.067,.038,'98aeb0',METAL,m=7,cap=True)
+                    guard.append(top)
+                b.tube(guard,.022,'b9c4bd',METAL,m=7 if close else 5,fac=3 if close else 1)
+                if close:
+                    b.tube(guard-Y*.196,.009,'94a4aa',METAL,m=5)
+                    b.rod(guard[0]-Z*.252-Y*.375,guard[0],.017,'98aeb0',METAL,m=6)
+                    if s==1:b.rod(guard[-1],guard[-1]*[-1,1,1],.022,'b9c4bd',METAL,m=6)
             if detail>.57:
                 for t in [.19,.44,.726]:
                     f=hull(t,s)
+                    if close and (t==.44 or (t==.19 and j%3)):
+                        _fender(b,f,s)
+                        continue
                     b.rod(f,f+[s*.197,-.216,.021],.012,'baab83',ROPE,m=6)
                     b.ellipsoid(f+[s*.167,-.241,.021],[.109,.185,.123],ob,GLAZE,8,4)
         for i in [0,-1]:
             b.grid([[gun[0][i],gun[1][i]],[inner[0][i]-Y*.463,inner[1][i]-Y*.463]],ob,TILE)
             b.beam(gun[0][i],gun[1][i],.095,.061,'515864',METAL,Y)
-        b.grid(inner,'8eadaf',GLAZE)
+        b.grid(inner[::-1],deck_colour,GLAZE)
+        def aboard(x,z):
+            # Invert the shrunken inner rail rather than using the sheer height.
+            t=z/(length*.938)+.5
+            return V(x,np.interp(t,ts,inner[0][:,1]),z)
         for i in range(-3,0):
             b.grid([[gun[t][i-1]for t in range(2)],[gun[t][i] for t in range(2)]],ob,TILE)
         # Cabin, sloped windscreen, twin side windows, mast and whip aerials.
@@ -1358,55 +1961,46 @@ def _boat(b,p,a,j,detail=1.,size=1,moored=True):
             w=width*U(.524,.697)
             d=length*U(.172,.257)
             with b.at([0,0,-.06*length]):
-                b.box([0,.553,0],[w,.644,d],ob,TILE)
-                b.box([0,.914,.051],[w+.081,.151,d+.105],rim,METAL)
-                b.box([0,1.372,0],[w*.929,.851,d*.769],ob,TILE)
-                for s in TWO:
-                    b.box([s*.467*w,1.383,0],[.019,.562,d*.566],'324c59',WINDOW)
-                    b.box([s*.477*w,1.389,-.034],[.027,.589,.048],ob,METAL)
-                    for s2 in TWO:
-                        b.box([s*.215*w,1.408,s2*(d*.387+.036)],[w*.359,.581,.049],
-                              '364958',WINDOW,a=rx(-s2*.111))
-                    if detail>.61:
-                        b.rod([s*w*.412,1.037,d*.132],[s*w*.629,1.316,d*.233],.016,IRON,METAL,m=6)
-                        b.box([s*w*.645,1.336,d*.247],[.086,.141,.056],'edf0db',METAL)
-                b.box([0,1.841,-.046],[w*1.21,.107,d*1.18],ca,GLAZE)
-                b.box([0,1.77,-.046],[w*1.169,.061,d*1.147],ob,GLAZE)
-                b.rod([0,1.861,0],[0,2.893,0],.033,PAINT,METAL,m=7)
-                b.rod([-.409,2.636,0],[.409,2.636,0],.024,PAINT,METAL,m=7)
-                for s in TWO:
-                    b.rod([s*.332,2.511,0],[s*.35,2.992+U(.148,.857),-.103],.011,IRON,METAL,m=5)
-                    b.box([s*.317,2.727,0],[.12,.111,.095],'9e4830' if s>0 else '326749',GLAZE)
-                if j%3:
-                    b.rod([0,2.941,0],[0,3.086,0],.153,ob,TILE,m=12,cap=True)
-                    b.box([0,3.142,0],[.957,.108,.118],ob,TILE)
-                if j%3==1:
-                    for s in TWO:
-                        b.rod([s*.481*w,.372,-.37*length],[s*.481*w,1.781,-.37*length],.028,PAINT,METAL,m=6)
-                    b.box([0,1.809,-.231*length],[1.111*w,.061,.292*length],ca,CLOTH)
+                _wheelhouse(b,w,d,length,ca,rim,ob,j,close)
         else:
             for f in [-.324,-.123,.185]:
-                b.box([0,.427,f*length],[1.674*size,.101,.385],ob,TILE)
+                half=width*(.418 if f<-.21 else .454)
+                b.box([0,.427,f*length],[half*2,.094,.341],deck_colour,GLAZE)
+                for s in TWO:
+                    b.box([s*half*.783,.281,f*length],[.041,.254,.309],deck_colour,GLAZE)
+            if close:
+                b.box([-.245,.254,.041*length],[.553,.144,.879],deck_colour,GLAZE,bevel=.034)
+                b.box([-.245,.326,.041*length],[.568,.04,.892],C(deck_colour)*1.136,GLAZE)
             if detail>.52:
                 b.box([-.274,.68,-.276*length],[.523,.413,.327],rim,METAL)
                 b.ring([-.274,.911,-.331*length],.153,.022,IRON,METAL,16,5,rx(.65))
         # Outboard, insulated boxes and squid jigging davit.
-        b.box([0,.306,-length*.512],[.455,.779,.468],IRON,METAL,bevel=.051 if detail>.67 else 0)
-        b.box([0,.678,-length*.516],[.487,.239,.576],'373e49',METAL)
-        b.box([0,.67,-length*.56],[.362,.051,.11],ob,TILE)
+        if close:_motor(b,length,ca,ob,j)
+        else:
+            b.box([0,.306,-length*.512],[.455,.779,.468],IRON,METAL)
+            b.box([0,.678,-length*.516],[.487,.239,.576],'373e49',METAL)
+            b.box([0,.67,-length*.56],[.362,.051,.11],ob,TILE)
         if detail>.46:
             for s in TWO:
                 c=choose(['598a8c','5b859a','e8daba','b96836'])
-                b.box([s*.514,.392,-length*.308],[.368,.303,.48],c,TILE)
-                b.box([s*.514,.551,-length*.308],[.391,.043,.497],C(c)*1.097,TILE)
-            if detail>.7:
-                for t in range(3):
-                    b.ring([.418,.287+.029*t,length*.171],.171-.01*t,.019,'bc9968',ROPE,17,5)
+                if close and size<1.3:
+                    _fish_box(b,aboard(s*.412,-length*(.222 if open_launch else .293)),c,2 if s==1 and not open_launch else 1,.056*s)
+                else:
+                    b.box([s*(.913 if size>1.3 else .514),.392,-length*.308],[.368,.303,.48],c,TILE)
+                    b.box([s*(.913 if size>1.3 else .514),.551,-length*.308],[.391,.043,.497],C(c)*1.097,TILE)
+            if close and size<1.3:
+                if j%4!=2:
+                    _windlass(b,aboard(-.089,length*.238),ca,6 if j%3 else 5)
+                    _coil(b,aboard(.398,length*.152),j)
+                else:
+                    _coil(b,aboard(.368,length*.076),j)
             if j%3==0:
                 b.rod([-.827,.471,-.389*length],[-.827,1.841,-.389*length],.035,PAINT,METAL,m=8)
                 b.rod([-.827,1.836,-.389*length],[-1.454,2.487,-.387*length],.033,IRON,METAL,m=7)
                 b.rod([-1.454,2.49,-.387*length],[-1.454,.526,-.387*length],.011,IRON,ROPE,m=6)
                 b.rod([-.896,1.287,-.389*length],[-.707,1.287,-.389*length],.146,ca,METAL,m=12,cap=True)
+            if j%4==1 and close and size<1.3:
+                _net_marker(b,hull(.198,-1),-1,j)
         # Tie lines are drawn to independent quay cleats in the same local frame.
         if moored:
             for s in TWO:
@@ -1414,7 +2008,7 @@ def _boat(b,p,a,j,detail=1.,size=1,moored=True):
                 x=q[0]+s*.241
                 dz=(math.copysign(5.864,b.rotation[0,2])-x*b.rotation[0,0])/b.rotation[0,2]
                 end=V(x,1.573,dz)
-                b.tube([q,.5*(q+end)-Y*.129,end],.018,'99764e',ROPE,m=6)
+                b.tube([q,.5*(q+end)-Y*.129,end],.018,'99764e',ROPE,m=6,fac=4 if close else 1)
         if detail>.761:
             for t in [.124,.762]:
                 for s in TWO:
@@ -1422,7 +2016,7 @@ def _boat(b,p,a,j,detail=1.,size=1,moored=True):
                     b.rod(w0,w0+Y*.112,.052,IRON,METAL,m=8,cap=True)
                     b.rod(w0+Y*.103-Z*.078,w0+Y*.103+Z*.078,.029,IRON,METAL,m=7)
             if j%4!=2:
-                b.label([0,1.619,-length*.06+d*.385+.072],.78,.114,'大野丸' if j%3 else '金澤丸',IVORY)
+                b.label([0,1.829,-length*.06+d*.595+.006],min(.777,w*.793),.107,'大野丸' if j%3 else '金澤丸',IVORY)
 
 
 def _bollard(b,p,yaw=0):
@@ -1762,22 +2356,69 @@ def _guide(b,p,a,name,small='大野町'):
         b.barrier(0,0,.328,.33)
 
 
+def _ribbed_wall(b,p,a,span,h,tint,pitch=.228):
+    """Folded sheet, continuous from the curb to the eave. No decal strips."""
+    with b.at(p,a):
+        count=max(3,round(span/pitch))
+        x=(np.arange(count)[:,None]+[0,.198,.362,.834])/count-.5
+        x=np.r_[x.ravel(),.5]*span
+        z=np.resize([.016,.016,.043,.043],len(x))
+        wall=np.stack((x,np.full_like(x,h),z),axis=1)
+        b.grid([wall,wall-Y*(h-.58)],tint,METAL,
+               shade=np.tile(np.resize([.931,.947,1.013,1.017],len(x)),2))
+
+
+def _bay_hood(b,p,w,c):
+    # Both struts are high tie rods. Keep the path below the canopy clear.
+    with b.at(p):
+        b.beam([0,.112,.079],[0,-.027,.916],.072,w,c,METAL,X)
+        b.box([0,-.052,.915],[w,.119,.059],C(c)*.844,METAL)
+        for s in TWO:
+            x=s*w*.435
+            b.rod([x,.542,.065],[x,-.008,.836],.019,'9b998d',METAL,m=6)
+            b.box([x,.557,.075],[.113,.12,.109],c,METAL)
+        for x in np.linspace(-.48*w,.48*w,7):
+            b.beam([x,.159,.073],[x,.017,.916],.023,.016,C(c)*1.164,METAL,X)
+
+
 def _storehouse(b,p,a,w,d,h,tint='bdb8a8',roof='58646a',bays=3,marine=False):
     """Low harbour shed with wrapped wall cladding and corrugated bay doors."""
     with b.at(p,a):
         b.box([0,h*.5,-d*.5],[w,h,d],tint,PLASTER_WALL)
         b.box([0,.312,-d*.5],[w+.061,.636,d+.063],'999384',STONE)
+        dark=C(tint)*.739
         for t in TWO:
             q=V(t*w*.5,h,-d*.5)
             tri=[q-Z*d*.5,q+Y*1.376,q+Z*d*.5]
             b.add(tri,[[0,1,2]],tint,PLASTER_WALL,normals=X*t)
-            b.box([t*w*.5,h*.48,-d*.5],[.075,h*.959,d*.949],C(tint)*.875,METAL)
-            for y in np.linspace(.873,h-.326,max(4,round(h/.431))):
-                b.box([t*(w*.5+.057),y,-d*.5],[.041,.031,d*.963],C(tint)*.744,METAL)
+            _ribbed_wall(b,[t*w*.5,0,-d*.5],t*pi/2,d,h,C(tint)*.966)
             for z in [-.18*d,-.5*d,-.811*d]:
-                b.box([t*(w*.5+.091),h*.524,z],[.091,h*.292,d*.122],'485560',WINDOW)
-                for n in [-1,0,1]:
-                    b.box([t*(w*.5+.147),h*.524,z+n*d*.061],[.083,h*.294,.048],PAINT,METAL)
+                with b.at([t*w*.5,0,z],t*pi/2):
+                    bw=d*.151
+                    b.box([0,h*.524,.082],[bw,h*.291,.102],'485560',WINDOW)
+                    for y in [.378,.668]:
+                        b.box([0,h*y,.139],[bw+.128,.062,.147],PAINT,METAL)
+                    for x in [-.5*bw,0,.5*bw]:
+                        b.box([x,h*.524,.144],[.054,h*.293,.085],PAINT,METAL)
+                    b.box([0,h*.556,.154],[bw,.036,.069],dark,METAL)
+            for z in [-d,0]:
+                b.box([t*w*.5,h*.5,z],[.122,h,.128],dark,METAL)
+        _ribbed_wall(b,O,0,w,h,tint)
+        _ribbed_wall(b,[0,0,-d],pi,w,h,tint,.263)
+        # Back-alley maintenance door, ventilator and water returns.
+        with b.at([0,0,-d],pi):
+            sx=-w*.28
+            b.box([sx,1.092,.073],[1.178,2.177,.094],dark,METAL)
+            b.box([sx,1.078,.128],[1.006,2.093,.055],roof,METAL)
+            b.box([sx,1.599,.164],[.786,.684,.031],'425865',WINDOW)
+            for x in [-.379,0,.379]:
+                b.box([sx+x,1.598,.192],[.034,.684,.042],PAINT,METAL)
+            b.rod([sx+.362,.898,.193],[sx+.362,1.139,.193],.024,PAINT,METAL,m=6)
+            for y in [.909,1.132]:
+                b.rod([sx+.362,y,.146],[sx+.362,y,.194],.024,PAINT,METAL,m=6)
+            b.box([.266*w,h*.697,.083],[1.455,.831,.121],'435157',METAL)
+            for y in np.linspace(-.336,.379,7):
+                b.box([.266*w,h*.697+y,.161],[1.424,.058,.102],dark,METAL,a=rx(.46))
         for s in TWO:
             p0=V(0,h+1.389,-d*.5)
             p1=V(0,h-.142,-d*.5+s*(d*.5+.441))
@@ -1785,23 +2426,50 @@ def _storehouse(b,p,a,w,d,h,tint='bdb8a8',roof='58646a',bays=3,marine=False):
             for dx in np.arange(-w*.5,w*.5,.431):
                 b.rod(p0+X*dx+Y*.079,p1+X*dx+Y*.079,.024,C(roof)*1.18,METAL,m=4)
             b.box([0,h-.115,p1[2]],[w+.829,.165,.147],'62656a',METAL)
+            for t in TWO:
+                x=t*w*.478
+                z=(0 if s>0 else -d)+s*.157
+                b.tube([[x,.081,z+s*.123],[x,.193,z],[x,h-.486,z],
+                        [x,h-.231,p1[2]],[x,h-.108,p1[2]]],.061,'b3ada1',METAL,m=8)
+                for y in [.473,h*.566]:
+                    b.rod([x,y,z],[x,y+.061,z],.074,roof,METAL,m=8)
         dx=w/bays
         for i in range(bays):
             x=(i+.5-bays*.5)*dx
             if marine and i==0:
-                b.box([x,h*.434,.03],[dx*.763,h*.621,.16],'414349',WINDOW)
+                b.box([x,h*.434,.064],[dx*.763,h*.621,.16],'414349',WINDOW)
                 for s in [-1,0,1]:
-                    b.box([x+dx*.367*s,h*.434,.149],[.088,h*.639,.099],PAINT,METAL)
-                b.box([x,h*.777,.142],[dx*.92,.593,.096],'e5e4d9',METAL)
-                b.label([x,h*.775,.196],dx*.752,.347,'船 舶 整 備',IRON,ts='sans')
+                    b.box([x+dx*.367*s,h*.434,.171],[.088,h*.639,.099],PAINT,METAL)
+                for y in [.133,.552,.736]:
+                    b.box([x,h*y,.17],[dx*.774,.071,.11],PAINT,METAL)
+                b.box([x,h*.79,.142],[dx*.92,.558,.096],'e5e4d9',METAL)
+                b.label([x,h*.79,.196],dx*.752,.347,'船 舶 整 備',IRON,ts='sans')
+                _bay_hood(b,[x,h*.677,0],dx*.876,roof)
             else:
-                b.box([x,h*.357,.083],[dx*.843,h*.706,.186],'8c9390',METAL)
-                for y in np.arange(.219,h*.709,.139):
-                    b.box([x,y,.186],[dx*.813,.023,.043],'bab8af',METAL)
-                b.box([x,h*.732,.247],[dx*.889,.177,.485],roof,METAL)
-                b.box([x,h*.825,.087],[dx*.692,h*.11,.116],'59666b',WINDOW)
-        for s in TWO:
-            b.rod([s*w*.478,.062,.209],[s*w*.478,h-.032,.209],.068,'b3ada1',METAL,m=8)
+                # Pressed steel roller shutter, recessed guides and transom lights.
+                edge=dx*.421
+                height=h*.691
+                b.box([x,height*.5,.092],[edge*2,height,.111],dark,METAL)
+                count=round(height/.142)
+                y=(np.arange(count)[:,None]+[0,.096,.174,.911])/count
+                y=np.r_[y.ravel(),1.]*height
+                z=np.resize([.153,.156,.191,.187],len(y))
+                a=np.stack([x+np.full_like(y,edge),y,z],axis=1)
+                colour=col('9ba4a3',tint,.116+.106*(i%3))
+                b.grid([a-2*edge*X,a],colour,METAL,
+                       shade=np.tile(np.resize([.862,.854,1.082,1.],len(y)),2))
+                for t in TWO:
+                    b.box([x+edge*t,h*.354,.171],[.109,h*.708,.149],roof,METAL)
+                    b.box([x+edge*t,h*.357,.248],[.061,h*.701,.036],C(roof)*1.178,METAL)
+                    b.box([x+t*edge*.624,.459,.213],[.167,.051,.069],dark,METAL)
+                b.box([x,.064,.192],[edge*2,.117,.069],dark,METAL)
+                b.box([x,h*.715,.184],[dx*.889,.052*h,.325],roof,METAL)
+                b.box([x,h*.84,.087],[dx*.69,h*.109,.116],'52616b',WINDOW)
+                for t in [-1,-.333,.333,1]:
+                    b.box([x+t*dx*.342,h*.841,.163],[.051,h*.122,.063],PAINT,METAL)
+                for t in TWO:
+                    b.box([x,h*(.841+t*.053),.151],[dx*.708,.041,.087],PAINT,METAL)
+                _bay_hood(b,[x,max(2.397,h*.741),0],dx*.891,roof)
         b.barrier(0,-d*.5,w+.47,d+.834)
 
 
@@ -2089,7 +2757,7 @@ def _harbour_street(b):
         b.box([x,.334,z],[3.737,.583,.234],IRON,METAL)
         for s in TWO:
             b.box([x+1.486*s,.359,z],[.209,.744,2.014],IRON,METAL)
-        _boat(b,[x,1.172,z],pi/2,i,.306,.856,False)
+        _boat(b,[x,1.172,z],pi/2,i,.306,.856,False,yard=True)
     for x,z in [(39.954,66.138),(39.634,94.743),(41.396,119.773),
                 (44.716,153.726),(73.867,91.175),(83.312,131.431),(81.481,152.632)]:
         streetlight(b,[x,0,z],-1.493,5.349)
@@ -2152,6 +2820,34 @@ def _truck(b,p,a=0,c='e9e6dc',van=False):
         b.barrier(0,0,1.819,3.633)
 
 
+def _net_marker(b,p,s,variant):
+    """Unlettered safety pennant on a canted bamboo spar."""
+    root=A(p)
+    top=root+V(s*.246,1.613,-.184)
+    b.rod(root,top,.021,'7e674a',WOOD,s=.012,m=6)
+    u,v=np.meshgrid(np.linspace(0,1,9),[0.,.5,1.])
+    flag=top+(root-top)*(.031+.201*v)[...,None]
+    flag+=np.stack([s*(.149*u+.077*np.sin(5*u+variant*.721)*u),
+                    -.089*u-.096*v*u,.449*u+.026*np.sin(6*u+v)],axis=2)
+    b.grid(flag,'cd5144' if variant%3 else 'de813b',CLOTH)
+
+
+def _trawl_gear(b,c,j):
+    """Framed line reel, fairlead and flags at the ends of the boom."""
+    for s in TWO:
+        x=s*.661
+        for z in [-3.859,-3.061]:
+            b.beam([x,.213,z],[x,1.287,-3.47],.081,.113,c,METAL,X)
+        b.rod([s*.693,1.288,-3.47],[s*.829,1.288,-3.47],.117,'cdc5a4',METAL,m=12,cap=True)
+        b.rod([x,1.288,-3.47],[x,.922,-4.219],.019,'ab8554',ROPE,m=6)
+        b.rod([x,.221,-4.197],[x,.938,-4.197],.037,IRON,METAL,m=6)
+        b.rod([.081*s,2.928,-2.819],[1.185*s,2.292,-2.779],.021,'e3e1d6',METAL,m=6)
+        _net_marker(b,[s*1.221,2.081,-2.829],s,j+int(s>0))
+    b.rod([-.746,.933,-4.195],[.746,.933,-4.195],.066,'8e9d9a',METAL,m=12,cap=True)
+    b.rod([.824,1.288,-3.47],[.824,1.09,-3.563],.028,IRON,METAL,m=8)
+    b.rod([.811,1.09,-3.563],[.968,1.09,-3.563],.041,'584038',WOOD,m=8,cap=True)
+
+
 def _trawler(b,p,a,j):
     """Larger near-shore workboat, aft winch, gantry, booms and spotlights."""
     with b.at(p,a):
@@ -2179,6 +2875,7 @@ def _trawler(b,p,a,j):
             b.ring([x,1.288,-3.47],.314,.037,'ad8a57',ROPE,18,5,rz(pi/2))
         for x in [-.658,.658]:
             b.rod([x-.041,1.288,-3.47],[x+.041,1.288,-3.47],.426,c,METAL,m=18,cap=True)
+        _trawl_gear(b,c,j)
         b.box([0,.584,2.876],[1.69,.256,1.733],c,CLOTH,bevel=.052)
 
 

@@ -121,30 +121,77 @@ def paver(b,x,z,w,d,y=0,step=.47,c='c6c0b6',k=PAVING,brick=False):
     stone_field(b,x,z,w,d,y,cols,rows,C(c)*.989,brick)
 
 
+def detail_rng(b,tag=""):
+    # Stable per placement, even when a different shop adds objects upstream.
+    xyz=",".join(str(round(float(v)*1000)) for v in b.origin)
+    return random.Random(str(tag)+"/"+xyz)
+
+
+@contextmanager
+def detail_scope(b,tag):
+    """Isolate additions which call older builders that use the shared random stream."""
+    saved=R.getstate()
+    R.setstate(detail_rng(b,tag).getstate())
+    try:
+        yield
+    finally:
+        R.setstate(saved)
+
+
+def piping(b,w,d,y,r,thick,c,k=SILK):
+    corners=[]
+    r=min(w*.48,d*.48,r)
+    for i,(x,z) in enumerate(((1,1),(-1,1),(-1,-1),(1,-1))):
+        for a in np.linspace(i*pi/2,(i+1)*pi/2,5):
+            corners.append([x*(w/2-r)+r*cos(a),y,z*(d/2-r)+r*sin(a)])
+    b.tube(corners+corners[:1],thick,c,k,6)
+
+
 def stool(b,p,w=.392,d=.39,h=.435,c=WALNUT,seat="c49771",back=True,hit=True):
     with b.at(p):
         for s in TWO:
             for t in TWO:
-                top=(h+.398 if t==1 and back else h-.017)
-                b.beam([s*w*.428,.016,t*d*.443],[s*w*.376,top,t*d*(.578 if top>h else .38)],.034,.039,c,WOOD)
-            b.box([s*w*.389,.248,.0],[.026,.026,d*.785],c,WOOD)
-            b.box([0,h-.083,s*d*.396],[w*.8,.062,.024],c,WOOD)
-        b.box([0,h-.046,0],[w,.033,d],c,WOOD,bevel=.011)
-        b.box([0,h-.019,0],[w-.017,.049,d-.024],seat,SILK,bevel=.023)
+                high=t==1 and back
+                top=h+.402 if high else h-.032
+                x,z=s*w*.428,t*d*.443
+                b.beam([x,.008,z],[s*w*.376,top,t*d*(.578 if high else .38)],.034,.039,c,WOOD,bevel=.003)
+                b.box([x,.006,z],[.039,.012,.044],"43332c",PLAIN,bevel=.003)
+            b.box([s*w*.405,h*.451,d*.021],[.026,.026,d*.889],c,WOOD,bevel=.004)
+            b.box([0,h-.088,s*d*(.49 if back and s>0 else .396)],[w*.8,.062,.024],c,WOOD,bevel=.004)
+        b.box([0,h-.054,0],[w,.033,d],c,WOOD,bevel=.011)
+        b.box([0,h-.023,0],[w-.011,.05,d-.018],seat,SILK,bevel=.022)
+        piping(b,w-.012,d-.019,h-.023,.022,.0026,C(seat)*.77)
         if back:
+            # Curved horizontal slats intersect both raked back legs.
             for j in range(3):
-                b.box([0,h+.249+.056*j,d*(.504+j*.026)],[w,.054,.028],c,WOOD,bevel=.006)
+                x=np.linspace(-w*.5,w*.5,13)
+                y=h+.239+.061*j
+                z=d*(.527+.014*j)+.026*(1-(2*x/w)**2)
+                rows=[]
+                for dy,dz in [(-.027,-.009),(-.022,-.014),(.022,-.014),(.027,-.009),
+                              (.027,.009),(.022,.014),(-.022,.014),(-.027,.009),(-.027,-.009)]:
+                    rows.append(np.stack((x,x*0+y+dy,z+dz+dy*.092),1))
+                b.grid(rows,c,WOOD)
+                for end in (0,-1):
+                    b.add(A(rows)[:-1,end],[[0,i,i+1] for i in range(1,7)],C(c)*.86,WOOD,
+                          X if end==-1 else -X)
         if hit:b.barrier(0,0,w+.083,d+.093)
 
 
 def table(b,p,w,d,h=.724,c=WALNUT,k=WOOD,hit=True):
     with b.at(p):
-        t=min(.073,h*.124)
-        rectseat(b,0,0,w,d,h,t,c,k,.01,hit)
+        thick=min(.073,h*.124)
+        rectseat(b,0,0,w,d,h,thick,c,k,.013,hit)
+        x,z=w*.5-.085,d*.5-.083
+        rail=min(h*.225,.118)
+        y=h-thick-rail*.5
         for s in TWO:
-            b.box([0,h-t-.063,s*(d*.5-.082)],[w-.17,.129,.04],C(c)*.81,k)
-            for t in TWO:
-                b.box([s*(w*.5-.085),h/2-.019,t*(d*.5-.083)],[.081,h-.04,.081],C(c)*.84,k,bevel=.005)
+            b.box([0,y,s*z],[2*x,rail,.04],C(c)*.81,k,bevel=.005)
+            b.box([s*x,y,0],[.04,rail,2*z],C(c)*.81,k,bevel=.005)
+            for side in TWO:
+                b.box([s*x,(h-thick)*.5,side*z],[.081,h-thick,.081],C(c)*.84,k,bevel=.006)
+                b.box([s*x,.009,side*z],[.085,.018,.085],C(c)*.63,k,bevel=.004)
+                b.beam([s*(x-.109),y,side*z],[s*x,y,side*(z-.109)],.038,rail*.71,C(c)*.795,k,up=Y,bevel=.004)
 
 
 def cubbies(b,p,cols,rows,sx,sy,depth,c,back="755748",k=WOOD,t=.033):

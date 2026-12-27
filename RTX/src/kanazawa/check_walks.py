@@ -1,5 +1,6 @@
 """Validate packed chunks, connected walking surfaces and the featured walking routes.
-Run with the directory containing the five .bin files as the only argument.
+Pass the packed geometry directory. Add --all to validate the other 43 stops as well.
+Use --baseline DIR to check the previous release's cameras and approach space.
 """
 
 import gzip, sys, struct, json, math
@@ -53,11 +54,44 @@ def require(value, why):
         raise ValueError(why)
 
 
+def read_header(stream, name):
+    (size,) = struct.unpack("<I", stream.read(4))
+    meta = json.loads(stream.read(size))
+    require(meta["key"] == name and size % 4 == 0, (name, "header"))
+    return meta
+
+
+def check_clearance(current, previous):
+    """Protect the original viewpoints even when old tables are already within 50 cm."""
+    name = current["key"]
+    require(current["pose"] == previous["pose"], (name, "entry moved"))
+    require(current.get("fov") == previous.get("fov"), (name, "field of view changed"))
+    poses = [("spawn", previous["pose"]), *previous["views"].items()]
+    for key, pose in previous["views"].items():
+        require(current["views"].get(key) == pose, (name, key, "view moved or removed"))
+
+    if previous["collision"] != current["collision"]:
+        # Compare the occupied space, not the number/order of oriented boxes.
+        # An existing chair close to a table must not mask an encroaching cabinet.
+        old = union_all([bounds(s) for s in previous["collision"]])
+        new = union_all([bounds(s) for s in current["collision"]])
+        added = new.difference(old.buffer(1e-6))  # metre coordinates, tolerate round-off only
+        if not added.is_empty:
+            for key, pose in poses:
+                distance = added.distance(Point(pose[:2]))
+                require(distance >= .5, (name, key, "new obstacle within 0.5 m", round(distance, 5)))
+    return len(poses)
+
+
+def compare_with(root, current):
+    with gzip.open(root / (current["key"] + ".bin"), "rb") as stream:
+        previous = read_header(stream, current["key"])
+    return check_clearance(current, previous)
+
+
 def inspect(file):
     with gzip.open(file, "rb") as stream:
-        (size,) = struct.unpack("<I", stream.read(4))
-        d = json.loads(stream.read(size))
-        require(d["key"] == file.stem and size % 4 == 0, "header")
+        d = read_header(stream, file.stem)
 
         borders = {}
         for group, n, count, lo, hi, *extra in d["chunks"]:
@@ -65,9 +99,18 @@ def inspect(file):
             require(0 <= seams <= n, (group, "seam count"))
             require(0 < n and 0 < count and count % 3 == 0, (group, "count"))
             require(np.isfinite([lo, hi]).all() and np.all(np.array(lo) <= hi), (group, "bounds"))
-            # 3 uint16 position, 2 float16/uint16 UV, 3 int8 normal, RGBA8, material + AO.
+            # Column layout: XYZ16, UV16, normal i8x3, RGB8, material, extra and AO.
             raw = stream.read((19 * n + 3) & ~3)
             require(len(raw) == (19 * n + 3) & ~3, (group, "vertices"))
+            # Nearest-integer packing of a unit normal (127) changes its length by
+            # at most sqrt(3)/2. Widen before squaring to avoid signed-byte overflow.
+            normals = np.frombuffer(raw, "i1", 3 * n, 10 * n).reshape(3, n).astype("i4")
+            norm2 = np.einsum("ij,ij->j", normals, normals)
+            require(np.all((126**2 <= norm2) & (norm2 <= 128**2)), (file.stem, group, "normal length"))
+            materials = np.frombuffer(raw, "u1", n, 16 * n)
+            # The shared palette ends at 85. Stone streets, aquarium, rides,
+            # mechanics and the coastal scenes use the existing extension through 119.
+            require(materials.max() <= 119, (file.stem, group, "material index"))
             if seams:
                 quantized = np.frombuffer(raw, "<u2", 3 * n).reshape(3, n).T
             if group != "print":
@@ -125,6 +168,7 @@ def check(file):
     print(
         f"{file.stem}   {sum(k[2] for k in d['chunks']) // 3:,} triangles   {walking.area:.1f} m2   route {route.length:.2f} m   OK"
     )
+    return d
 
 
 if __name__ == "__main__":
@@ -133,16 +177,26 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Check mesh streams and original walking routes")
     parser.add_argument("root", type=Path, help="path to assets/kanazawa")
     parser.add_argument("--all", action="store_true", help="include streams built with journey.py")
+    parser.add_argument("--baseline", type=Path, help="previous release directory for pose and clearance checks")
     args = parser.parse_args()
+    if args.baseline and args.baseline.resolve() == args.root.resolve():
+        parser.error("use a separate reference directory for --baseline")
+    protected = 0
     for name in routes:
-        check(args.root / (name + ".bin"))
+        meta = check(args.root / (name + ".bin"))
+        if args.baseline:
+            protected += compare_with(args.baseline, meta)
     if args.all:
         from journey import SCENES
 
         triangles = 0
         for name in SCENES:
             meta = inspect(args.root / (name + ".bin"))
+            if args.baseline:
+                protected += compare_with(args.baseline, meta)
             count = sum(c[2] for c in meta["chunks"]) // 3
             triangles += count
             print(f"{name}   {count:,} triangles   {len(meta['views'])} poses   {len(meta['lights'])} lights")
         print(f"Geometry OK   {len(SCENES)} additional scenes   {triangles:,} triangles")
+    if args.baseline:
+        print(f"Clearance OK   {protected} original poses   no new collisions within 0.5 m")

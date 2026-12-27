@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from math import pi, tau, cos, sin, sqrt, atan2, radians as rad
 from functools import lru_cache
 import mapbox_earcut as ear
+from packing import LANDSCAPE, exterior_faces, pair_sprays, landscape_stream
 from shapely.geometry import Polygon, LineString, Point, box as rect
 from shapely.ops import unary_union
 from shapely import affinity
@@ -167,6 +168,83 @@ def normal_grid(p):
     return norm(np.cross(d2, d1))
 
 
+def complete_normals(p, n, f):
+    """Recover collapsed grid tips before AO, without welding any material or UV seams."""
+    lengths = np.einsum("ij,ij->i", n, n)
+    if not np.isfinite(lengths).all():
+        raise ValueError("non-finite vertex normal")
+    # A uniformly scaled placement (e.g. the skates in the rental rack) also
+    # scales supplied directions. AO and the signed-byte stream need unit normals.
+    missing = lengths < .25
+    scaled = (~missing) & (np.abs(lengths - 1) > .0001)
+    if scaled.any():
+        n[scaled] = norm(n[scaled])
+    if not missing.any():
+        return
+    n[missing] = 0
+    triangles = f[missing[f].any(axis=1)]
+    # A pole or a pinched petal has no usable tangent in one direction.
+    # Average only across incident triangles. Position-based averaging would
+    # also mix the two faces of thin paper, porcelain rims and glass.
+    for _ in range(3):
+        ids = np.flatnonzero(missing)
+        ring = n[triangles].sum(axis=1)
+        index = triangles.ravel()
+        picked = missing[index]
+        dest = np.searchsorted(ids, index[picked])
+        values = np.repeat(ring, 3, axis=0)[picked]
+        average = np.column_stack([np.bincount(dest, x, minlength=len(ids)) for x in values.T])
+        good = np.linalg.norm(average, axis=1) > 1.e-6
+        if not good.any():
+            break
+        n[ids[good]] = norm(average[good])
+        missing[ids[good]] = False
+        if not missing.any():
+            return
+        triangles = triangles[missing[triangles].any(axis=1)]
+    # No adjacent normal: use the best local face. Only a wholly collapsed,
+    # zero-area primitive has neither a neighbour nor a face direction.
+    ids = np.flatnonzero(missing)
+    a, b, c = p[triangles].transpose(1, 0, 2)
+    face = np.cross(b-a, c-a)
+    order = np.argsort(np.einsum("ij,ij->i", face, face), kind="stable")
+    index = triangles[order].ravel()
+    use = missing[index]
+    n[index[use]] = np.repeat(norm(face[order]), 3, axis=0)[use]
+    empty = ids[np.linalg.norm(n[ids], axis=1) < .5]
+    n[empty] = Y
+
+
+def tube_frame(tangent):
+    """Keep the circular section open even where a bend is parallel to the reference axis."""
+    # A doubled control point or a hairpin can give a zero central difference.
+    # Reuse the preceding direction, or the next one for a repeated first point.
+    valid = np.einsum("ij,ij->i", tangent, tangent) > .5
+    if not valid.all():
+        tangent = tangent.copy()
+        if valid.any():
+            ids = np.maximum.accumulate(np.where(valid, np.arange(len(tangent)), np.argmax(valid)))
+            tangent[~valid] = tangent[ids[~valid]]
+        else:
+            tangent[:] = Y
+    axes = np.eye(3)
+    axis = axes[np.argmin(abs(tangent[0]))]
+    cross = np.cross(tangent, axis)
+    if (np.einsum("ij,ij->i", cross, cross) < 1.e-9).any():
+        # Use one direction for the entire sweep, including a closed loop.
+        choices = np.concatenate((axes, norm(A([[1., 1., 1.], [1., -1., 1.], [-1., 1., 1.], [1., 1., -1.]]))))
+        axis = choices[np.argmin(np.max(abs(tangent @ choices.T), axis=0))]
+        cross = np.cross(tangent, axis)
+        if (np.einsum("ij,ij->i", cross, cross) < 1.e-9).any():
+            for i in np.flatnonzero(np.einsum("ij,ij->i", cross, cross) < 1.e-9):
+                if i:
+                    cross[i] = cross[i-1] - tangent[i] * np.dot(tangent[i], cross[i-1])
+                if np.dot(cross[i], cross[i]) < 1.e-9:
+                    cross[i] = np.cross(tangent[i], axes[np.argmin(abs(tangent[i]))])
+    side = norm(cross)
+    return side, norm(np.cross(side, tangent))
+
+
 def localaxes(y, front=Z):
     x = np.cross(y, front)
     if np.linalg.norm(x) < 0.0001:
@@ -185,7 +263,7 @@ def tria(poly):
 
 
 class World:
-    def __init__(self, key, title, pose, sun, far=440):
+    def __init__(self, key, title, pose, sun, far=440, *, remove_inside=False):
         R.seed(sum(ord(x) for x in key))
         self.key = key
         np.random.seed(sum(ord(x) for x in key))
@@ -218,6 +296,7 @@ class World:
         self.labels = {}
         self.boxset = {}
         self.rodset = {}
+        self.occluders = [] if remove_inside else None
 
     def msg(self, *args):
         print(
@@ -331,6 +410,14 @@ class World:
         return (k, group or self.group or KIND_GROUP.get(k, "solid"))
 
     def box(self, p, sz, c, k=0, a=0, bevel=0, shade=1, extra=0, group=None):
+        if (self.occluders is not None and self.run(c, k, group)[1] == "solid"
+                and k not in (GLASS, WINDOW, SHOJI, CLOTH, SIGN)):
+            # Inscribe a smaller cuboid clear of both the rounded bevel and
+            # sub-millimetre local position quantisation in the market.
+            half = np.asarray(sz)*.5 - bevel - .0015
+            if half.min() > .001:
+                orientation = self.rotation @ (rot(a) if np.isscalar(a) else a)
+                self.occluders.append((self.xyz(p), half, orientation))
         if bevel > 0:
             return self.chamfer(p, sz, c, k, a, bevel, shade, extra, group)
         mat = (
@@ -506,7 +593,11 @@ class World:
                     + np.cos(6 * u - 3 * v) * np.cos(v) * 0.3
                     + np.sin(v * 4.7) * 0.26
                 )
-                self.grid(q * rad * sc[..., None], c, k, smoothx=True, extra=extra, shade=shade)
+                points = q * rad * sc[..., None]
+                normals = normal_grid(points)
+                normals[:, 0] = normals[:, -1] = norm(normals[:, 0] + normals[:, -1])
+                normals[0], normals[-1] = -Y, Y
+                self.grid(points, c, k, n=normals, extra=extra, shade=shade)
             else:
                 self.grid(q * rad, c, k, n=norm(q / np.maximum(0.0001, rad)), extra=extra, shade=shade)
 
@@ -518,9 +609,7 @@ class World:
             r = np.interp(np.linspace(0, len(pts) - 1, len(p)), np.arange(len(pts)), r)
             pts = p
         tangent = norm(np.gradient(pts, axis=0))
-        start = np.eye(3)[np.argmin(abs(tangent[0]))]
-        side = norm(np.cross(tangent, start))
-        up = norm(np.cross(side, tangent))
+        side, up = tube_frame(tangent)
         a = np.linspace(0, tau, m + 1)[None, :, None]
         n = side[:, None] * np.cos(a) + up[:, None] * np.sin(a)
         if k == BARK:
@@ -616,6 +705,8 @@ class World:
         data = {k: self.merge(q) for k, q in self.sections.items()}
         self.raw.clear()
         self.sections.clear()
+        for p, n, uv, c, flags, f in data.values():
+            complete_normals(p, n, f)
         self.msg("Built", [(g, len(v[0])) for g, v in data.items()])
         # Keep the standard baking settings when rebuilding individual exported walks.
         default_samples = {"kenrokuen": 40, "station": 36, "omicho": 32, "higashi": 32, "kazuemachi": 36}
@@ -681,6 +772,17 @@ class World:
 
     def pack(self, data, output):
         result = bytearray()
+        landscape = LANDSCAPE.get(self.key)
+        # Run after AO so its stable sample sequence is preserved. Only static
+        # geometry in the four largest legacy scenes needs the extra pass.
+        if landscape or self.key == "higashi" or self.occluders is not None:
+            for name in ("solid", "stone"):
+                if name not in data:
+                    continue
+                p, *attrs, triangles = data[name]
+                visible = exterior_faces(p, triangles, self.occluders if name == "solid" else ())
+                data[name] = (p, *attrs, visible)
+                self.nfaces -= len(triangles) - len(visible)
         for g, (p, n, uv, c, flags, f) in data.items():
             if not np.isfinite(p).all() or not np.isfinite(uv).all():
                 raise ArithmeticError(g)
@@ -689,6 +791,8 @@ class World:
             bucket = 17 if g not in ("far", "water") else 90
             loc = np.floor(p[f[:, 0], :][:, [0, 2]] / bucket).astype("int32")
             key = loc[:, 0] * 4096 + loc[:, 1]
+            if landscape and g == "flora":
+                pair_sprays(key, f)
             order = np.argsort(key, kind="stable")
             edges = np.r_[0, np.flatnonzero(np.diff(key[order])) + 1, len(order)]
             # Coalesce neighbouring tiny batches. Always retain full geometric detail.
@@ -729,7 +833,10 @@ class World:
                 nv = (np.clip(n[use], -1, 1) * 127).round().astype("i1")
                 tex = uv[use].astype("<f2") if g != "print" else np.round(uv[use] * 65535).astype("<u2")
                 self.metadata["chunks"].append([g, size, len(inv), lo.tolist(), hi.tolist(), len(boundary)])
-                for q in [cq.T, tex.T, nv.T, c[use].T, flags[use].T]:
+                tone, attrs = c[use], flags[use]
+                if landscape:
+                    landscape_stream(landscape, g, cq, bits, boundary, tone, attrs)
+                for q in [cq.T, tex.T, nv.T, tone.T, attrs.T]:
                     result.extend(q.tobytes())
                 result.extend(bytes(-len(result) % 4))
                 result.extend(inv.tobytes())
@@ -744,8 +851,9 @@ class World:
         root = Path(output or (sys.argv[1] if len(sys.argv) > 1 else "art/kanazawa"))
         root.mkdir(exist_ok=True, parents=True)
         file = root / (self.key + ".bin")
+        compression = int(os.getenv("GZ", landscape[2] if landscape else 4))
         with gzip.GzipFile(
-            filename=str(file), mode="wb", compresslevel=int(os.getenv("GZ", "4")), mtime=0
+            filename=str(file), mode="wb", compresslevel=compression, mtime=0
         ) as fh:
             fh.write(struct.pack("<I", len(raw)))
             fh.write(raw)

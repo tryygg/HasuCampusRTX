@@ -264,6 +264,19 @@ def _ferris(b):
         b.barrier(0,0,21.564,13.793)
         _gate_board(b,[-3.31,0,7.184],"大観覧車",4,c=_BLUE)
 
+def _hull_bead(b,pts,r,c,k):
+    """The sheer line always advances in X. Y therefore stays transverse,
+    including amidships where an X reference collapses the whole section."""
+    tangent=norm(np.gradient(pts,axis=0))
+    side=norm(np.cross(tangent,Y))
+    up=norm(np.cross(side,tangent))
+    a=np.linspace(0,tau,8)[None,:,None]
+    n=side[:,None]*np.cos(a)+up[:,None]*np.sin(a)
+    distance=np.r_[0,np.cumsum(np.linalg.norm(np.diff(pts,axis=0),axis=1))]
+    uv=np.stack(np.meshgrid(a.ravel()*r,distance),axis=-1)
+    b.grid(pts[:,None]+r*n,c,k,uv=uv,n=n)
+
+
 def _longboat(b,k,c):
     # Hull built in the axle frame, with independently profiled sheer and keel.
     u=np.linspace(-1,1,41)
@@ -276,7 +289,7 @@ def _longboat(b,k,c):
         b.grid([section(-.759,0),section(-.698,s*.584),section(-.344,s*.841),
                 section(.274,s*.994),section(.906,s),section(.927,s*.887)],c,k)
         for d,g,r,co in [(-.339,.854,.048,_BONE),(.111,.964,.071,_YELLOW),(.899,1.009,.083,_YELLOW)]:
-            b.tube(section(d,s*g),r,co,k,m=7)
+            _hull_bead(b,section(d,s*g),r,co,k)
         for j in range(-7,8):
             t=j/8.8
             p=[7.33*t,-12.31+2.347*t**4+.53,s*1.009*(1-t**6)**.57]
@@ -932,8 +945,8 @@ def _castle_gate(b):
             b.box([0,3.236+j*.158,1.587+j*.045],[8.295+.136*j,.153,.345],"e7b932",METAL)
         for side,txt in [(-1,"MYSTERY"),(1,"ZONE")]:
             with b.at([side*1.156,3.611,2.012],rz(-side*.21)):
-                b.box(O,[2.071,.686,.142],"91a8cb",METAL,bevel=.021)
-                b.label([0,0,.078],1.921,.529,txt,"bf2941",ts="sans",glow=True)
+                b.box(O,[2.071,.686,.142],"cf4774",METAL,bevel=.021)
+                b.label([0,0,.078],1.921,.529,txt,_BONE,ts="sans",glow=True)
         for x in [-2.12,2.12]:
             b.box([x,4.486,-.233],[1.185,.778,.111],_GRIP,METAL,bevel=.033)
             for t in TWO:
@@ -1108,7 +1121,7 @@ def _claw(b,p,a,j):
         b.box([-.254,.393,.616],[.519,.256,.012],"6e8394",WINDOW)
         b.label([-.254,.387,.629],.343,.066,"PRIZE",_BONE,ts="sans")
         b.box([.337,.389,.606],[.202,.34,.039],_SILVER,METAL)
-        _button(b,[.341,.467,.63],.055,.022,_GRIP,m=10)
+        _td_coin_mechanism(b,[.341,.387,.634])
         b.box([0,1.404,-.507],[1.398,1.296,.046],"c7a9b4",MIRROR)
         b.box([0,1.39,.526],[1.404,1.146,.018],"d7ece9",GLASS)
         for s in TWO:
@@ -1151,6 +1164,7 @@ def _claw(b,p,a,j):
 def _air_hockey(b,p,a=0):
     with b.at(p,a):
         b.barrier(0,0,2.054,3.179)
+        _td_hockey_controls(b)
         for x in TWO:
             for z in TWO:
                 b.box([x*.584,.35,z*1.02],[.259,.625,.288],_BLUE,METAL,bevel=.056)
@@ -1560,20 +1574,127 @@ def _pony(b,c,saddle,phase):
            [.063,.118,.105,.082,.014],saddle,GLAZE,m=9,fac=3,cap=True)
 
 
+def _coach_wheel(b):
+    """The outer flange bears on the deck 31 mm below the carriage origin."""
+    tire, gold, rim = "593338", "deac50", "fff0bc"
+    for radius, tube, z, c in [(.264,.023,0,tire),(.261,.013,.022,gold),(.243,.008,.022,rim)]:
+        b.ring([0,0,z],radius,tube,c,BRASS if c!=tire else METAL,40,7,rx(pi/2))
+    for j,a in enumerate(_circle(12)):
+        with b.at(O,rz(a)):
+            b.rod([0,.043,.009],[0,.249,0],.013,rim if j%2 else gold,BRASS,s=.007,m=7)
+            b.rod([0,.201,.003],[0,.235,.001],.008,gold,BRASS,s=.015,m=7)
+    for r,h,z,c in [(.058,.062,-.028,gold),(.048,.021,.034,_BONE),(.032,.013,.055,gold)]:
+        _button(b,[0,0,z],r,h,c,BRASS,m=24)
+    _button(b,[0,0,.068],.019,.012,_WINE,GLAZE,m=8)
+
+
+def _coach_window(b,width,height):
+    """Open oculus with a stepped inner reveal. The rider can see through it."""
+    a=np.linspace(0,tau,45)
+    outline=np.stack([width*np.cos(a)*(1+.096*np.sin(a)),height*np.sin(a),0*a],-1)
+    # Rolled moulding has a darker cove, ivory bead and gilded outer fillet.
+    for u,v,z0,z1,c,k in [
+        (.818,.818,-.069,.019,"8a5a30",BRASS),(.818,.914,.019,.027,_WHITE,GLAZE),
+        (.914,1.074,.027,.014,GILT,BRASS),(1.074,1.074,.014,-.069,"a96531",BRASS),
+        (1.074,.818,-.069,-.069,"c58439",BRASS)]:
+        b.grid([u*outline+Z*z0,v*outline+Z*z1],c,k,smoothx=True)
+    for r,t,z,c in [(.821,.011,.026,"f5d094"),(.927,.009,.034,"bd8046"),(1.054,.017,.021,"ffcf62")]:
+        b.tube(outline*r+Z*z,t,c,BRASS,m=7)
+    for s in TWO:
+        # Mirrored acanthus tips at the crown and a raised wedge at the waist.
+        b.tube([[0,height*.991,.038],[s*width*.45,height*1.147,.044],
+                [s*width*.91,height*1.072,.028],[s*width*1.037,height*1.184,.021]],
+               [.035,.023,.016,.006],GILT,BRASS,m=7,fac=4)
+        b.tube([[0,-height*1.097,.011],[s*width*.66,-height*.957,.037],
+                [s*width*.94,-height*.731,.029],[s*width*.993,-height*.548,.021]],
+               [.027,.031,.019,.006],"edbc5f",BRASS,m=7,fac=4)
+    b.ellipsoid([0,height*1.094,.032],[.057,.081,.028],"f6c75a",BRASS,14,7)
+    b.ellipsoid([0,height*1.107,.056],[.023,.04,.014],"9c3444",GLAZE,12,6)
+
+
+def _coach_roof(b):
+    # Ribbed pressed-metal canopy. Twelve gores meet below a turned brass finial.
+    t=np.linspace(0,tau,97)
+    def course(r,y):
+        scallop=1.+.011*np.cos(12*t)*r
+        return np.stack([1.151*np.cos(t)*r*scallop,y+.017*np.cos(12*t)*r,
+                         .741*np.sin(t)*r*scallop],-1)
+    rings=[(1.,1.928),(.986,2.017),(.895,2.137),(.691,2.256),(.387,2.332),(.105,2.357)]
+    b.grid([course(r,y) for r,y in rings],"af3444",GLAZE,smoothx=True)
+    b.grid([course(.009,1.935),course(1.,1.928)],"862938",GLAZE,n=-Y)
+    b.grid([course(1.003,1.929),course(1.015,1.971),course(1.001,2.016)],GILT,BRASS,smoothx=True)
+    b.tube(course(1.003,1.925),.017,"fad480",BRASS,m=7)
+    for a in _circle(12):
+        rib=[[1.151*cos(a)*r*1.012,y+.018*r,.741*sin(a)*r*1.012] for r,y in rings]
+        b.tube(rib,.012,"f0b74b",BRASS,m=7)
+        with b.at(rib[1],atan2(.741*cos(a),1.151*sin(a))):
+            b.ellipsoid([0,.028,.004],[.056,.066,.022],"e6b050",BRASS,11,6)
+            b.tube([[0,.019,0],[0,.146,-.048],[0,.226,-.107]],
+                   [.043,.077,.009],"f7cc6f",BRASS,m=8,fac=3)
+    b.lathe([0,2.333,0],[(0,.151),(.037,.156),(.054,.119),(.071,.083),(.137,.053),(.156,.086)],
+            "e5ad46",BRASS,m=32)
+    b.ellipsoid([0,2.52,0],[.095,.097,.095],"fece72",BRASS,24,10)
+
+
 def _carriage(b):
-    b.box([0,.449,0],[1.863,.213,1.115],_WINE,GLAZE,bevel=.092)
-    b.box([0,.616,0],[1.514,.188,.942],"8a3451",GLAZE,bevel=.054)
+    # Based on the park's merry-go-round: a blue lower body, open red saloon,
+    # ivory ovals, twin opposing benches and a clear entrance on each side.
+    gold, blue, velvet = "eabe61","274ba2","9c2844"
+    b.box([0,.348,0],[1.971,.148,1.126],"662a37",WOOD,bevel=.049)
+    b.box([0,.426,0],[1.933,.041,1.123],"bc6d4c",WOOD,bevel=.013)
+    for s in TWO:
+        x=.658*s
+        b.rod([x,.256,-.694],[x,.256,.694],.037,"70443a",METAL,m=12)
+        for z in [-.49,.49]:
+            b.tube([[s*.23,.292,z],[s*.416,.207,z],[x,.197,z],[s*.837,.276,z]],
+                   .021,"997135",BRASS,m=8,fac=3)
+        # Back wall above the seat is pierced, with a window onto the horses.
+        with b.at([s*.986,0,0],s*pi/2):
+            b.box([0,.701,-.048],[1.176,.788,.096],velvet,GLAZE,bevel=.031)
+            with b.at([0,1.499,.02]):_coach_window(b,.396,.443)
+            for side in TWO:
+                b.box([side*.505,1.457,-.053],[.175,.974,.118],velvet,GLAZE,bevel=.052)
+                b.rod([side*.455,.794,.019],[side*.535,1.961,.024],.029,gold,BRASS,m=9)
+            for a in np.linspace(-.464,.464,5):
+                b.ellipsoid([a,.768,.009],[.086,.132,.024],gold,BRASS,11,5)
+        b.box([s*.681,.588,0],[.509,.132,1.027],"b8384b",GLAZE,bevel=.046)
+        b.box([s*.885,.824,0],[.108,.524,1.01],"c64856",GLAZE,rz(-s*.137),.038)
+        for j in range(5):
+            b.ellipsoid([s*.82,.814,(j-2)*.175],[.019,.024,.024],gold,BRASS,9,5)
     for side in TWO:
-        b.box([side*.745,1.096,0],[.139,.827,1.09],_WINE,GLAZE,rz(-side*.13),.044)
-        for t in TWO:
-            with b.at([.546*side,1.268,.532*t]):
-                b.ellipsoid(O,[.409,.718,.117],_RED,GLAZE,14,9)
-                b.ellipsoid([0,0,.041*t],[.297,.546,.123],"d5a551",BRASS,15,8)
-                b.ellipsoid([0,0,.111*t],[.235,.451,.085],"6285a4",MIRROR,15,8)
-            b.ring([side*.601,.258,t*.498],.206,.038,GILT,BRASS,20,6,rx(pi/2))
-    b.ellipsoid([0,1.933,0],[1.143,.257,.73],_WINE,GLAZE,20,8)
-    b.ellipsoid([0,2.055,0],[.947,.212,.603],GILT,BRASS,20,8)
-    _disc(b,[0,2.222,0],.129,.184,GILT,BRASS,m=13)
+        with b.at(O,0 if side>0 else pi):
+            for s in TWO:
+                with b.at([s*.658,.256,.654]):_coach_wheel(b)
+                x=.696*s
+                with b.at([x,0,.575]):
+                    # A curved apron, edged at both ends. Gold leaves are raised
+                    # above its surface so they catch grazing sunlight.
+                    u=np.linspace(-.328,.328,19)
+                    q=np.stack([u,u*0,.016-.042*(u/.328)**2],-1)
+                    b.grid([q+[0,.371,-.022],q+[0,.602,0],q+[0,.941,0],
+                            q+[0,1.021,-.013]],blue,GLAZE,n=Z)
+                    for h in [.369,.967,1.019]:
+                        b.tube(q+[0,h,.003 if h>.4 else -.013],.019,gold,BRASS,m=7)
+                    for d in TWO:
+                        b.rod([d*.318,.391,-.034],[d*.318,1.132,-.02],.026,gold,BRASS,m=9)
+                        b.tube([[0,.667,.032],[d*.081,.772,.03],[d*.189,.782,.024],
+                                [d*.248,.893,.018]],[.013,.041,.031,.004],_BONE,GLAZE,m=8,fac=3)
+                        b.tube([[0,.67,.033],[d*.123,.658,.034],[d*.191,.724,.024]],
+                               [.023,.021,.004],gold,BRASS,m=7,fac=4)
+                    b.ellipsoid([0,.753,.031],[.038,.153,.03],gold,BRASS,12,7)
+                    with b.at([0,1.452,.017]):_coach_window(b,.318,.479)
+                b.tube([[s*.369,.44,.551],[s*.315,.808,.585],[s*.331,1.386,.608],
+                        [s*.346,1.747,.567],[s*.272,1.833,.499],[0,1.91,.521]],
+                       [.055,.044,.036,.051,.059,.067],gold,BRASS,m=9,fac=4)
+                b.tube([[s*.354,.71,.552],[s*.315,.766,.675],[s*.309,.968,.706],
+                        [s*.31,1.192,.682],[s*.327,1.226,.583]],.017,"ffe097",BRASS,m=10,fac=4)
+                b.rod([s*.31,.847,.701],[s*.31,1.069,.696],.023,"883e32",GLAZE,m=10)
+            b.box([0,.226,.666],[.57,.063,.263],gold,BRASS,bevel=.017)
+            for x in (-.212,.212):
+                b.rod([x,.217,.679],[x,.349,.523],.026,"875133",METAL,m=9)
+            for x in np.linspace(-.224,.224,8):
+                b.box([x,.26,.662],[.027,.009,.214],_GRIP,METAL,bevel=.003)
+    _coach_roof(b)
 
 
 def _cartouche(b,w,h):
@@ -2034,23 +2155,106 @@ def _ground(b):
             b.rod([x0+.122*sin(t),.012,z0+.122*cos(t)],[x0+.291*sin(t),.012,z0+.291*cos(t)],.007,_SILVER,m=5)
 
 
+def _planter_rim(b,r,tones):
+    """Radiused, staggered wedge courses with individual sloped shoulders."""
+    _disc(b,O,r*.971,.178,"806653",PAVING,m=64)
+    _disc(b,[0,.168,0],r*.935,.067,"6e5841",MOSS,m=64)
+    # The same 22 brick tones as the previous layout feed all three courses.
+    for row,(y0,y1,outer,tone) in enumerate([(0,.092,.993,.776),(.092,.179,1.,.89),(.179,.29,1.042,1.)]):
+        count=22 if row==2 else 25
+        for j in range(count):
+            step=tau/count
+            a=step*(j+.5*(row%2))
+            t=np.linspace(a+.0028/r,a+step-.0028/r,5)
+            profile=[(r*.913,y0+.004),(r*outer-.008,y0+.004),
+                     (r*outer,y0+.012),(r*outer,y1-.009),
+                     (r*outer-.009,y1),(r*.915,y1),(r*.906,y1-.008),(r*.906,y0+.009)]
+            xyz=np.array([np.stack([u*np.cos(t),v+0*t,u*np.sin(t)],-1) for u,v in profile])
+            c=C("c58b6d")*(tone*tones[(j+row*7)%22])
+            # Separate normals at course bevels make the top and front read as stone.
+            parts=np.concatenate([xyz,np.roll(xyz,-1,0)],1).reshape(len(profile),2,5,3)
+            normal=norm(np.cross(parts[:,1]-parts[:,0],np.gradient(parts[:,0],axis=1)))
+            faces=10*np.arange(len(parts))[:,None]+grid_faces(5,2).reshape(1,-1)
+            b.add(parts,faces,c,BRICK,normals=np.repeat(normal[:,None],2,axis=1),
+                  uv=parts[...,[0,2]]+parts[...,1:2])
+            for k,sign in [(0,-1),(-1,1)]:
+                v=xyz[:,k]
+                b.add(v,[[0,q,q+1] for q in range(1,len(v)-1)],C(c)*.87,BRICK,
+                      sign*V(-sin(t[k]),0,cos(t[k])))
+
+
+def _bed_blossom(b,p,r,c,phase):
+    """Modelled calyx, folded blades and five cupped petals on a rooted stem."""
+    bottom=p*[1,0,1]+Y*.213
+    leaf=("608545","839647","638750","7a9147")[int(phase*11)%4]
+    stem=bottom+V(r*.28*cos(phase),0,r*.28*sin(phase))
+    b.rod(stem,p,.0047,leaf,STEM,s=.0032,m=5)
+    for j in range(2):
+        with b.at(stem+(p-stem)*(.27+.28*j),phase+j*2.869):
+            b.grid([[[-.005,0,0],[0,.001,0],[.005,0,0]],
+                    [[-.021,.034,.037],[0,.041,.036],[.021,.034,.037]],
+                    [[-.003,.044,.087],[0,.045,.091],[.003,.044,.087]]],leaf,GLAZE)
+    # A single mesh carries all five petal blades, including the pale throat.
+    with b.at(p,rot(phase)@rx(.262+.171*sin(phase))):
+        petal=np.array([[[-.074,0,.078],[0,.07,.104],[.074,0,.078]],
+                        [[-.47,.192,.602],[0,.245,.603],[.467,.192,.602]],
+                        [[-.279,.412,.913],[0,.378,1.01],[.278,.412,.913]]])*r
+        v=np.stack([petal@rot(a).T for a in _circle(5)])
+        faces=9*np.arange(5)[:,None]+grid_faces(3,3).reshape(1,-1)
+        b.add(v,faces,c,CLOTH,np.stack([normal_grid(t) for t in v]),
+              shade=np.tile([.863,.941,.861,.962,1,.964,1.053,1.081,1.047],5))
+        b.ellipsoid([0,r*.189,0],[r*.275,r*.17,r*.275],"f4c55c",GLAZE,8,4)
+
+
 def _planting(b,p,r,h,tree=False):
+    # Preserve the original layout random sequence, including the grass sprays.
+    colors=("bc5e80","f7d6ba","e7a35c","e6c75e","c57180","c5cde7","f5e8d1")
     with b.at(p):
-        _disc(b,O,r,.193,"9d7060",BRICK,m=24)
-        _disc(b,[0,.194,0],r*.954,.04,"736545",MOSS,m=24)
-        for j,a in enumerate(_circle(22)):
-            with b.at(O,a):
-                b.box([0,.225,r*.971],[r*.283,.122,r*.139],C("bf846b")*U(.929,1.056),BRICK)
+        _planter_rim(b,r,[U(.929,1.056) for _ in range(22)])
+        phase=p[0]*1.37-p[2]*.851
         if tree:
             bush_tree(b,[0,.219,0],h,kind=choose([LEAF,CHERRY,MAPLE]),quality=.782)
-        else:hedge(b,[0,.319,0],[r*.731,h,r*.739],quality=1.165)
+        else:
+            # Keep the radius governing hedge()'s sample count unchanged.
+            hedge(b,[0,.312,0],[r*.674,h*(.864+.122*sin(phase)),r*.739],
+                  ("567139","638742","4e7746","718c35")[int(abs(phase*8))%4],quality=1.165)
         for j,a in enumerate(_circle(12)):
-            v=[r*.705*cos(a),.236,r*.705*sin(a)]
-            grass(b,v,[.208,.149],n=11,h=.175)
+            angle=a+.061*cos(phase+3*a)
+            reach=r*(.706+.044*sin(phase+a*4))
+            v=V(reach*cos(angle),.236,reach*sin(angle))
+            grass(b,v,[.208,.149],n=11,h=.164+.049*sin(angle*3+phase),
+                  c=("75903d","638647","869f4f","5a783c")[(j//2)%4])
             for k in range(4):
-                p0=A(v)+[U(-.134,.134),U(.117,.269),U(-.132,.132)]
-                b.ellipsoid(p0,[.056,.043,.049],choose(["eba4aa","fff3cc","db6485","edcd52"]),GLAZE,7,4)
+                p0=v+[U(-.117,.117),U(.121,.266),U(-.117,.117)]
+                hue=choose([0,1,2,3])
+                accent=colors[(j//3+int(abs(phase))+int(hue==2))%len(colors)]
+                _bed_blossom(b,p0,.049+.011*sin(j+phase+k*4.249),accent,phase+j*3.711+k*1.147)
         b.barrier(0,0,1.797*r+.31,1.797*r+.31)
+
+
+def _carousel_border(b):
+    """Clipped evergreens in the original intervals, each rooted in a low
+    sandstone collar. Radius .485 fixes the downstream numpy sampling count."""
+    palette=("587b35","597937","718e3d","486940","789443","587939")
+    for j in range(13):
+        a=pi*(-.389+j*.057)
+        x=1+sin(a)*9.42
+        z=-55+cos(a)*9.42
+        phase=j*2.399963+.385
+        h=.413+.105*sin(phase)+.038*cos(phase*.43)
+        with b.at([x,0,z],a):
+            b.lathe(O,[(.004,.346),(.018,.372),(.089,.378),(.104,.367),(.105,.322),
+                       (.064,.307),(.062,.001)],"aa886b",PAVING,m=32)
+            _disc(b,[0,.071,0],.318,.017,"706144",MOSS,m=28)
+            b.rod([0,.071,0],[0,.303,0],.034,"624336",BARK,s=.019,m=9)
+            for k in range(4):
+                v=V(.262*sin(phase+k*1.571),.327+.039*cos(k+phase),.23*cos(phase+k*1.571))
+                b.rod([0,.133,0],v,.017,"664b39",BARK,s=.008,m=6)
+                # The inner mass is recessed below the fine atlas leaves.
+                b.ellipsoid(v*[.86,.94,.79],[.136,h*.421,.124],C(palette[j%6])*.779,MOSS,10,6)
+            hedge(b,[.031*sin(phase),.069+.752*h,.018*cos(phase)],
+                  [.485,h,.399+.061*sin(phase)],palette[j%6],quality=.897)
+        b.barrier(x,z,1.044,1.037)
 
 
 def _lamp(b,p,a=0):
@@ -2117,12 +2321,8 @@ def _midway(b):
                 for i in range(7):
                     b.box([x,1.314+i*.131,.173],[1.961,.103,.077],"c2c6b8",METAL,rx(.118))
         _face(b,[0,2.216,.261],4.186,.486,"スーパーキャメルコースター",_RED,_BONE)
-    for j in range(13):
-        a=pi*(-.389+j*.057)
-        x=1+sin(a)*9.42
-        z=-55+cos(a)*9.42
-        hedge(b,[x,.34,z],[.485,.481,.459],"699846",quality=.897)
-        b.barrier(x,z,1.044,1.037)
+    _carousel_border(b)
+
 
 def _small_rides(b):
     # The little radial ride sits in the gap between the monorail station and
@@ -2204,6 +2404,79 @@ def _small_rides(b):
             _star(b,[(i-4)*.671,1.003+.286*sin(i*2),.044],.24,_RIDE[i%8],NEON)
 
 
+def _td_car_trim(b,c):
+    # Visible through the southern portal. Keep the parking grid and colours
+    # from the aerial alignment. Unmarked family cars, no logo or plate text.
+    for s in TWO:
+        with b.at([s*.797,0,-.258],s*pi/2):
+            b.box([0,1.037,.019],[2.146,.049,.076],c,METAL)
+            for j in (-1.021,-.219,.146,1.058):
+                b.box([j,1.273,.012],[.052,.483,.037],c,METAL,rz(-j*.149))
+            b.box([0,.543,.072],[2.076,.053,.029],"5e6468",METAL)
+            b.box([.143,.727,.071],[.013,.537,.014],"4d565c",METAL)
+            for j in (-.694,.203):
+                b.box([j,.903,.087],[.171,.033,.036],_SILVER,METAL)
+            b.rod([s*-.956,1.118,.014],[s*-.902,1.15,.143],.026,_GRIP,METAL,m=7)
+            b.ellipsoid([s*-.894,1.172,.165],[.081,.064,.113],c,METAL,m=10,n=6)
+        for u in TWO:
+            with b.at([s*.914,.248,u*1.29],s*pi/2):
+                _button(b,[0,0,-.023],.204,.038,"85898c",m=14)
+                _button(b,[0,0,.018],.136,.018,"b8bbb6",m=12)
+                for i in range(5):
+                    with b.at(O,rz(i*tau/5)):
+                        b.box([0,.116,.021],[.037,.118,.029],"d7d7d1",METAL)
+    for s in TWO:
+        with b.at([0,0,s*1.971],0 if s>0 else pi):
+            b.box([0,.429,.017],[1.573,.093,.097],"676668",METAL)
+            b.box([0,.586,.041],[.354,.161,.054],_WHITE,METAL)
+            if s>0:
+                for y in (.676,.727,.776):
+                    b.box([0,y,.034],[.674,.027,.053],_GRIP,METAL)
+            for t in TWO:
+                b.box([t*.619,.716,.027],[.231,.142,.063],_BONE if s>0 else "bc4735",GLAZE)
+                b.box([t*.695,.658,.031],[.124,.051,.069],_ORANGE,GLAZE)
+
+
+def _td_forecourt(b):
+    # Bollard caps, pavement drainage and directional paint remain outboard
+    # of the portal so the open arrival route is completely unchanged.
+    for x in np.arange(-71.2,-39.381,2.417):
+        _disc(b,[x,0,27.613],.129,.051,"777e80",m=10)
+        _disc(b,[x,.798,27.613],.066,.026,"939b9c",m=10)
+    for s in TWO:
+        with b.at([-53.828+s*7.414,0,24.943]):
+            for h in (.182,.351,3.849,4.153,5.762):
+                _disc(b,[0,h,0],.274,.082,_BONE if h<1 else _YELLOW,m=14)
+            for t in TWO:
+                # Low diagonal brackets are set 4 m above the paving.
+                b.rod([0,3.919,.128*t],[-s*1.116,4.511,.127*t],
+                      .069,_BLUE,METAL,m=9)
+                b.rod([0,4.134,.117*t],[-s*.703,4.509,.118*t],
+                      .041,_SILVER,METAL,m=9)
+            _disc(b,[0,5.619,0],.329,.124,_BONE,m=16)
+    for i in range(11):
+        x=-69.438+i*2.935
+        b.box([x,.006,28.091],[2.884,.011,.256],"797d76",STONE)
+        for s in TWO:
+            b.box([x,.014,28.091+s*.116],[2.858,.013,.019],_SILVER,METAL)
+        for j in range(24):
+            b.box([x+.116*(j-11.5),.014,28.091],[.034,.009,.168],_GRIP,METAL)
+    for j in range(10):
+        x=-53.828+(j-4.5)*.867
+        b.box([x,.007,31.424],[.374,.011,4.938],"d3ccba",PAVING)
+    for x in (-63.846,-42.952):
+        with b.at([x,0,31.48],pi*.5):
+            b.box([0,.01,0],[.307,.011,2.086],"e2dcce",PAVING)
+            b.add([[-.711,.016,1.043],[0,.016,2.069],[.711,.016,1.043]],[[0,1,2]],
+                  "ded6c2",PAVING,Y)
+    for j in range(39):
+        x=-71.646+j*3.104
+        if -62<x<-47:continue
+        for s in TWO:
+            b.box([x+1.527+s*.598,.031,42.719],[.843,.198,.194],"afa89a",PAVING)
+            b.box([x+1.527+s*.598,.051,42.613],[.234,.054,.029],_YELLOW,METAL)
+
+
 def _district(b):
     # Road-centre geometry and building footprints are projected in the original
     # grid then rotated into the park frame. Clip all of them at the site edge.
@@ -2271,17 +2544,438 @@ def _district(b):
         if j%3!=1 or -62<x0<-47:continue
         with b.at([x0+1.472,0,40.183],pi if j%2 else 0):
             c=choose(["677990","bdd8de","dc654f","ebe4d0","584a52"])
+            _td_car_trim(b,c)
             b.box([0,.628,0],[1.732,.836,3.981],c,METAL,bevel=.185)
             b.box([0,1.195,-.264],[1.619,.663,2.387],_WINDOW,WINDOW,bevel=.162)
             b.box([0,1.541,-.291],[1.554,.131,2.24],c,METAL,bevel=.051)
             for s in TWO:
                 for u in TWO:
-                    b.rod([.677*s,.264,u*1.29],[.914*s,.264,u*1.29],.316,_TYRE,m=11,cap=True)
+                    b.rod([.677*s,.248,u*1.29],[.914*s,.248,u*1.29],.316,_TYRE,m=16,cap=True)
                 b.box([.61*s,.665,1.962],[.343,.137,.074],_BONE,METAL)
     for s in TWO:
         _fence(b,[79.779 if s>0 else -74.571,0,-114.72],
                [79.779 if s>0 else -74.571,0,27.41],"6f8c7d",1.337,False)
     _fence(b,[-74.539,0,-114.68],[79.716,0,-114.68],"758678",1.355,False)
+
+
+# Returns are visible along the two service passages, from the open plaza,
+# and while circling the ticket island. All fittings stay within the slab's
+# original clearance, apart from soffit brackets above head height.
+def _td_sash(b,x,y,w,h,trim=_WHITE,panes=2):
+    with b.at([x,y,0]):
+        b.box([0,0,.019],[w,h,.061],trim,METAL)
+        b.box([0,0,.054],[w-.103,h-.107,.018],"536f7d",WINDOW)
+        b.box([0,h*.186,.069],[w-.099,.046,.031],_SILVER,METAL)
+        for i in range(1,panes):
+            b.box([(i/panes-.5)*w,0,.076],[.042,h-.074,.039],trim,METAL)
+        b.box([0,-h*.5,.052],[w+.077,.067,.119],_SILVER,METAL)
+        for s in TWO:
+            b.box([s*(w*.5-.103),-h*.5-.048,.037],[.049,.136,.072],trim,METAL)
+
+
+def _td_louvre(b,x,y,w,h,c):
+    with b.at([x,y,.006]):
+        b.box([0,0,.017],[w,h,.042],c,METAL)
+        b.box([0,0,.047],[w-.081,h-.083,.042],"454f51",METAL)
+        count=round(h/.081)
+        for v in np.linspace(-h*.5+.069,h*.5-.069,count):
+            b.box([0,v,.078],[w-.087,.029,.077],_SILVER,METAL,rx(.501))
+        for s in TWO:b.box([s*(w*.5-.034),0,.069],[.033,h-.051,.052],c,METAL)
+
+
+def _td_service(b,x,c,glazed=False):
+    with b.at([x,0,0]):
+        b.box([0,1.099,.023],[1.153,2.223,.054],"5c635e",METAL)
+        b.box([0,1.103,.047],[1.071,2.127,.028],c,METAL)
+        if glazed:
+            b.box([0,1.554,.073],[.864,.822,.035],_BONE,METAL)
+            b.box([0,1.554,.092],[.768,.718,.016],_WINDOW,WINDOW)
+        else:
+            b.box([0,1.566,.069],[.398,.187,.027],_BONE,METAL)
+            for i in range(3):b.box([0,1.617-i*.052,.084],[.299-i*.041,.017,.006],_GRIP,METAL)
+        for y in (.393,1.013,1.874):
+            b.rod([-.536,y-.072,.071],[-.536,y+.072,.071],.021,_SILVER,METAL,m=7,cap=True)
+        _button(b,[.369,1.015,.058],.041,.054,_SILVER,m=10)
+        b.rod([.368,1.018,.109],[.211,1.018,.109],.016,_BONE,METAL,m=7,cap=True)
+        b.box([0,.183,.07],[1.034,.251,.018],"879594",METAL)
+        b.box([0,2.357,.164],[1.386,.073,.383],_SILVER,METAL,rx(.083))
+        b.box([0,2.285,.129],[.499,.077,.113],"fff0c7",MILK)
+
+
+def _td_drainpipe(b,x,h,c):
+    b.rod([x,0,.063],[x,h,.063],.048,c,METAL,m=10,cap=True)
+    for y in np.linspace(.281,h-.191,math.ceil(h/1.483)):
+        b.box([x,y,.039],[.149,.049,.078],_SILVER,METAL)
+        _disc(b,[x,y-.027,.063],.053,.054,_SILVER,m=10)
+
+
+def _td_long_walls(b):
+    # Recessed lower floor between the ride hall and the aquarium wing.
+    # Vary services on the two sides; retain the continuous red fascia.
+    for s,x in [(-1,-4.242),(1,16.373)]:
+        with b.at([x,0,-17.471],s*pi/2):
+            for y,h,c in ((.892,.131,"c48369"),(3.172,.131,_WHITE),(3.295,.053,_RED)):
+                b.box([0,y,.019],[34.685,h,.055],c,METAL)
+            for j in range(12):
+                u=(j-5.5)*2.827
+                kind=("WVWWSVWWVWCW" if s<0 else "CSVWWVWWCSVW")[j]
+                if kind=="W":_td_sash(b,u,2.067,2.322,1.467,panes=3)
+                elif kind=="S":_td_service(b,u,"869899",j%3!=0)
+                elif kind=="V":
+                    _td_louvre(b,u,2.215,1.694,.913,"d9d8ca")
+                    b.box([u,1.295,.057],[1.731,.061,.11],_SILVER,METAL)
+                else:
+                    for side in TWO:
+                        v=u+side*.442
+                        _td_louvre(b,v,2.419,.617,.654,_BONE)
+                        b.box([v,1.611,.048],[.631,.715,.107],"bcc1ba",METAL)
+                        b.box([v,1.679,.107],[.342,.163,.017],_GRIP,METAL)
+                        for m in TWO:
+                            b.rod([v+m*.106,.209,.048],[v+m*.106,1.271,.048],.024,_SILVER,METAL,m=7)
+                if j%4==0 or j==11:_td_drainpipe(b,u-1.352,3.825,"9fa9a3")
+                b.box([u+1.391,1.768,.018],[.053,3.134,.071],"c5bfb1",METAL)
+    # Supports and lamps beneath the existing striped shelter over the benches.
+    with b.at([-37.711,0,11.645],-pi/2):
+        for i in range(7):
+            x=(i-3)*3.758
+            b.box([x,2.757,.089],[.081,1.166,.167],_SILVER,METAL)
+            b.rod([x,2.598,.071],[x,3.198,1.807],.039,_BONE,METAL,m=7)
+            b.rod([x,3.43,.063],[x,3.168,2.07],.033,_WHITE,METAL,m=7)
+            if i<6:
+                b.box([x+1.879,3.247,1.109],[1.216,.081,.219],_SILVER,METAL)
+                b.box([x+1.879,3.197,1.109],[1.144,.039,.174],"fff4d2",MILK)
+
+
+def _td_ticket_back(b):
+    with b.at([-16,0,-49],-pi/2):
+        for s in TWO:
+            with b.at([s*3.32,0,0],s*pi/2):
+                _td_drainpipe(b,-3.208*s,2.787,_BONE)
+                _td_drainpipe(b,3.378*s,2.79,_BONE)
+                b.box([0,2.746,.031],[7.538,.155,.121],"ead9b4",METAL)
+                for i in range(7):
+                    v=(i-3)*1.026
+                    b.box([v,2.749,.119],[.051,.187,.087],"c1b591",METAL)
+                # The side window is part of the original kiosk.
+                b.box([s*2.44,1.483,.056],[.052,1.297,.064],_WHITE,METAL)
+                b.box([s*2.44,.784,.081],[1.773,.064,.152],_BONE,METAL)
+                for k,c in enumerate((_AQUA,_YELLOW,_BONE)):
+                    x=-s*(2.144-k*1.205)
+                    b.box([x,1.682,.034],[.937,1.267,.064],"f2eca8",METAL)
+                    b.box([x,1.681,.072],[.863,1.197,.026],_BONE,METAL)
+                    b.box([x,2.096,.089],[.811,.253,.01],c,METAL)
+                    _star(b,[x,2.091,.096],.106,_WHITE if k<2 else _RED)
+                    for j in range(6):
+                        b.box([x-.067,1.848-j*.117,.091],[.528-(j%3)*.038,.034,.012],_GRIP,METAL)
+                        b.box([x+.289,1.848-j*.117,.093],[.099,.039,.013],_WINE,METAL)
+        with b.at([0,0,-3.637],pi):
+            _td_service(b,-1.926,"a84539",True)
+            _td_sash(b,1.473,1.579,1.716,1.312)
+            _td_louvre(b,-.625,2.03,.671,.562,_BONE)
+            for v in np.arange(-3.08,3.095,.192):
+                h=3.278-abs(v)*.978
+                b.box([v,2.919+h*.5,.026],[.023,h,.043],_WHITE,METAL)
+            b.box([0,2.812,1.569],[7.714,.319,.137],_BONE,METAL)
+            for j in range(26):
+                b.box([(j-12.5)*.294,2.807,1.647],[.292,.293,.026],[_YELLOW,"f7d765"][j%2],METAL)
+            _face(b,[0,3.671,.117],3.041,.697,"チケット売場",_BONE,_WINE)
+            for s in TWO:_star(b,[s*1.876,3.659,.079],.251,_AQUA if s<0 else _YELLOW)
+            for x in (-3.571,0,3.571):
+                b.rod([x,2.138,1.481],[x,2.641,.623],.031,_WHITE,METAL,m=8)
+                b.rod([x,2.276,1.476],[x,2.665,1.074],.019,_BONE,METAL,m=7)
+
+
+def _td_illusion_returns(b):
+    # Closed staff facades on the sides of both walk-through attractions.
+    for spooky,z in [(False,-15),(True,3.5)]:
+        with b.at([-69.961,0,z],pi/2):
+            trim="9275a9" if spooky else "4c9886"
+            for side in TWO:
+                with b.at([side*7.807,0,0],side*pi/2):
+                    for y,c,h in ((.211,trim,.207),(3.774,trim,.106),(4.222,_BONE,.184)):
+                        b.box([0,y,.007],[9.026,h,.071],c,METAL)
+                    for j in range(22):
+                        b.box([(j-10.5)*.407,2.014,.024],[.023,3.381,.015],"d0cdc5",METAL)
+                    _td_drainpipe(b,-side*4.031,4.371,"a6b3af")
+                    _td_drainpipe(b,side*3.885,4.402,"a6b3af")
+                    if (side>0)==spooky:_td_service(b,.593*side,"7c918d")
+                    else:_td_louvre(b,.593*side,2.417,1.496,.814,_BONE)
+                    for i in TWO:
+                        _td_sash(b,side*(.377+2.483*i),3.187,1.578,.713)
+                        x=side*(.291+i*2.386)
+                        b.box([x,1.423,.066],[.714,.793,.112],_SILVER,METAL)
+                        b.box([x,1.432,.121],[.653,.737,.026],"b9bcb4",METAL)
+                        for k in range(4):
+                            b.box([x,1.622-k*.056,.137],[.462,.019,.023],"687577",METAL)
+                        for t in TWO:
+                            b.rod([x+t*.126,.281,.074],[x+t*.126,1.044,.074],.021,_SILVER,METAL,m=8)
+            with b.at([0,0,-4.553],pi):
+                for y,c in ((.294,trim),(4.321,"c0c6bf")):
+                    b.box([0,y,.018],[15.442,.151,.101],c,METAL)
+                for x in np.linspace(-6.791,6.791,6):
+                    _td_louvre(b,x,3.565,1.615,.673,_WHITE)
+                for x in (-7.543,0,7.543):_td_drainpipe(b,x,4.453,_SILVER)
+            # A small ornamental top and base on each of the gold entry posts.
+            if spooky:
+                for x in (-2.856,2.836):
+                    for y in (.085,2.81):
+                        b.lathe([x,y,6.248],[(0,.147),(.039,.163),(.067,.143),(.125,.114)],
+                                "e29c31",BRASS,m=16)
+                for s in TWO:
+                    for j in range(3):
+                        _star(b,[s*(.266+j*.222),.461+.113*(j%2),4.921],
+                              .077+.017*j,_BONE if j==0 else _YELLOW)
+            else:
+                # Painted optical relief, clear of the mirrors and both exits.
+                for s in TWO:
+                    x=s*6.858
+                    for j in range(4):
+                        with b.at([x,1.613,4.578+j*.009],rz(.091+s*j*.129)):
+                            width=1.004-j*.207
+                            for t in TWO:
+                                b.box([0,t*width*.5,0],[width,.059,.008],_YELLOW if j%2 else trim,METAL)
+                                b.box([t*width*.5,0,0],[.059,width,.009],_YELLOW if j%2 else trim,METAL)
+    # Raked two-tone valance, painted wave and green side shutter at the
+    # neighbouring surprise house. Keep the entrance free of character art.
+    with b.at([-69.517,0,-46.314],pi/2):
+        for s in TWO:
+            for i in range(10):
+                z=-4.51+i*1.002
+                c=_YELLOW if i%2 else "be3f52"
+                b.box([s*5.157,3.242,z],[.101,.313,.992],c,CANOPY)
+            for i in range(5):
+                x=s*(i+.5)*1.039
+                y=5.437-abs(x)*.427
+                b.box([x,y,5.021],[1.127,.289,.078],_YELLOW if i%2 else _WINE,
+                      CANOPY,rz(-s*.404))
+            for v,c in ((.232,_AQUA),(.467,_BLUE)):
+                x=np.linspace(1.346,4.813,41)
+                y=v+.194*np.abs(np.sin(3.44*x))
+                z=x*0+4.751+v*.023
+                b.grid([np.stack([x*s,y,z],1),np.stack([x*s,y+.169,z],1)],c,METAL,n=Z)
+            with b.at([s*4.876,0,0],s*pi/2):
+                b.box([0,.167,0],[9.477,.262,.133],"86acaa",METAL)
+                _td_drainpipe(b,s*4.358,3.258,_SILVER)
+                if s>0:
+                    b.box([0,1.448,.049],[6.868,2.847,.115],"509970",METAL)
+                    for k in range(29):
+                        b.box([.228*(k-14),1.445,.105],[.037,2.761,.053],"66b183",METAL)
+                    for k in TWO:
+                        b.box([k*3.427,1.446,.087],[.101,2.91,.149],_GRIP,METAL)
+                    b.box([0,2.919,.116],[6.985,.161,.212],_RED,METAL)
+                else:
+                    _td_service(b,.248,"957f6a")
+                    for k in TWO:_td_louvre(b,k*2.512,2.311,1.25,.804,_WHITE)
+            b.box([s*1.521,1.268,4.789],[.189,2.528,.071],_WHITE,METAL)
+            b.box([s*1.531,1.667,4.844],[.131,.724,.053],_AQUA,METAL)
+
+
+def _td_ship_deck(b):
+    # The reference has bright blue fascia with circular gold reliefs on
+    # the guardrail. Keep all ornament on the outboard side of the deck.
+    with b.at([-16,0,-81],-.45):
+        for side in TWO:
+            with b.at([0,0,side*6.368],pi if side<0 else 0):
+                b.box([0,.089,.022],[16.805,.114,.064],"2766a5",METAL)
+                for j in range(11):
+                    x=(j-5)*1.661
+                    b.box([x,.624,.017],[.052,.943,.061],"236fb6",METAL)
+                    for y in (.226,1.041):_button(b,[x,y,.039],.027,.016,_SILVER,m=8)
+                for j in (-4,-3,3,4):
+                    x=j*1.596
+                    with b.at([x,1.736,.018]):
+                        _button(b,O,.391,.067,"b98732",BRASS,m=24)
+                        _button(b,[0,0,.071],.349,.024,"efd27d",BRASS,m=24)
+                        b.ring([0,0,.099],.296,.012,"b97b39",BRASS,24,5,rx(pi/2))
+                        # A raised spiral echoes the colour and movement of a wave.
+                        t=np.linspace(.114,1.746*tau,36)
+                        r=np.linspace(.254,.027,len(t))
+                        b.tube(np.stack([r*np.cos(t),r*np.sin(t),t*0+.098],1),.022,
+                               "d29743",BRASS,m=6)
+                        for i in range(8):
+                            a=tau*i/8
+                            _button(b,[.327*cos(a),.327*sin(a),.089],.014,.017,_BONE,m=6)
+                    for y in (1.409,2.053):b.box([x,y,.014],[.844,.044,.084],_BLUE,METAL)
+            for t in TWO:
+                z=side*5.104+t*.967
+                for j in (0,3,6):
+                    x=-8.613-.299*j
+                    b.rod([x,1.144-.17*j,z],[x,2.176-.17*j,z],.031,_BLUE,METAL,m=9)
+                b.rod([-8.613,2.176,z],[-10.407,1.156,z],.036,_BLUE,METAL,m=9,cap=True)
+
+
+def _td_skyjet_bays(b):
+    # Shutters and roller mechanisms on the front, louvred panels and a
+    # service door behind. No new obstruction beneath the upper boardwalk.
+    for j,x in enumerate((-44.54,-41.517,-38.495,-35.473,-32.452)):
+        with b.at([x,0,-32.641]):
+            b.box([0,2.711,.035],[2.834,.155,.159],"8c9a9a",METAL)
+            b.box([0,.051,.047],[2.673,.095,.073],"738989",METAL)
+            for s in TWO:
+                b.box([s*1.324,1.384,.046],[.069,2.562,.084],_SILVER,METAL)
+                for y in (.413,1.736,2.476):
+                    _button(b,[s*1.324,y,.076],.015,.024,"526a6c",m=8)
+                x1=s*.266
+                b.tube([[x1-.073,.902,.023],[x1-.051,.852,.093],[x1+.051,.852,.093],
+                        [x1+.073,.902,.023]],.012,_GRIP,METAL,m=7)
+            b.box([0,2.739,.124],[.437,.129,.041],_BLUE,METAL)
+            for k in range(j+1):b.box([.061*(k-j*.5),2.737,.149],[.026,.078,.011],_WHITE,METAL)
+        with b.at([x,0,-36.265],pi):
+            if j!=3:
+                _td_louvre(b,0,2.044,1.617,.793,_BONE)
+                _td_sash(b,0,1.017,1.624,.687)
+            else:_td_service(b,.311,"6e8184",True)
+            b.box([0,.139,.051],[2.994,.192,.101],_SILVER,METAL)
+            b.box([1.39,1.482,.031],[.068,2.923,.096],_BONE,METAL)
+        for s in TWO:
+            z=-34.519+1.832*s
+            b.rod([x-1.167,3.084,z],[x+1.161,3.774,z],.034,_GRIP,METAL,m=8)
+            b.rod([x+1.167,3.084,z],[x-1.161,3.774,z],.034,_GRIP,METAL,m=8)
+            b.box([x,3.051,z],[3.022,.123,.154],"7194a8",METAL)
+            b.box([x,3.795,z],[3.022,.124,.164],"7194a8",METAL)
+            b.box([x-1.401,3.423,z],[.118,.771,.139],_SILVER,METAL)
+        b.box([x,2.971,-34.515],[.371,.055,3.607],_SILVER,METAL)
+    for s in TWO:
+        with b.at([-38.611+s*7.689,0,-34.513],s*pi/2):
+            _td_louvre(b,0,2.064,1.715,.873,_WHITE)
+            _td_drainpipe(b,s*1.456,3.073,"98aaad")
+
+
+def _td_coin_mechanism(b,p):
+    """Coin acceptor, reject button and recessed return tray."""
+    with b.at(p):
+        b.box(O,[.183,.337,.024],_SILVER,METAL)
+        b.box([0,.081,.021],[.149,.114,.027],"4c5558",METAL)
+        _button(b,[0,.081,.027],.053,.019,"d0d6cb",m=12)
+        b.box([0,.081,.048],[.014,.079,.009],_TYRE,METAL,rz(.027))
+        _button(b,[.036,-.018,.013],.028,.019,_RED,GLAZE,m=9)
+        b.box([0,-.096,.021],[.118,.068,.021],_TYRE,METAL)
+        b.box([0,-.124,.044],[.123,.021,.071],_BONE,METAL,rx(-.197))
+        for x in TWO:
+            _button(b,[x*.075,.149,.009],.009,.011,"757975",m=6)
+
+
+def _td_hockey_controls(b):
+    for s in TWO:
+        # Side-mounted stations and illuminated corner caps.
+        with b.at([s*.798,0,-s*.886],s*pi/2):
+            b.box([0,.573,.001],[.372,.431,.131],_BLUE,METAL,bevel=.031)
+            _td_coin_mechanism(b,[0,.564,.069])
+            for x in TWO:
+                b.box([x*.136,.575,.076],[.024,.294,.021],_BONE,GLAZE)
+            for j in range(9):
+                b.box([-.395-.034*j,.638,.012],[.013,.084,.014],_BONE,METAL,rz(-.189))
+        with b.at([0,0,1.362*s],0 if s>0 else pi):
+            for t in TWO:
+                x=t*.544
+                b.box([x,.589,.002],[.28,.176,.09],_BONE,METAL,bevel=.026)
+                _button(b,[x,.599,.047],.061,.021,_GRIP,m=14)
+                _button(b,[x,.599,.069],.048,.016,_YELLOW if t>0 else _AQUA,NEON,m=16)
+                b.box([x,.592,.009],[.037,.197,.142],_BONE,METAL)
+                _button(b,[t*.352,.591,-.049],.019,.082,_SILVER,m=7)
+            for y in (.559,.662):
+                b.box([0,y,.028],[.476,.012,.036],"7d8386",METAL)
+        # Underside fan cowling, foot collars and accessible levelling nuts.
+        for t in TWO:
+            with b.at([s*.584,0,t*1.02]):
+                _disc(b,[0,.079,0],.142,.067,_SILVER,m=12)
+                _disc(b,[0,.114,0],.151,.031,_GRIP,m=6)
+                b.box([0,.237,t*.151],[.117,.044,.021],"c2c7bd",METAL)
+        b.box([s*.819,1.804,0],[.217,.133,.126],_WHITE,METAL,bevel=.031)
+        for t in TWO:
+            _button(b,[s*.818,1.804,t*.073-.011],.034,.022,_SILVER,m=12)
+        b.tube([[s*.79,.831,-.057],[s*.916,.861,-.056],[s*.914,1.707,-.056],
+                [s*.867,1.787,-.04]],.013,_GRIP,METAL,m=6)
+    b.box([0,.371,0],[.986,.158,1.549],_GRIP,METAL,bevel=.047)
+    for i in range(16):
+        for s in TWO:
+            b.box([s*.499,.361,(i-7.5)*.086],[.023,.079,.046],_TYRE,METAL,rx(-.147))
+
+
+def _td_arcade_fitout(b):
+    # Outside the current machine footprints, only shallow wall-mounted
+    # fittings. No hidden obstacle along the cross-aisle to the cafeteria.
+    with b.at([-24.491,0,9.91],pi/2):
+        b.box([0,.116,.025],[13.179,.226,.072],"967786",METAL)
+        for y,c in ((.413,_BONE),(.491,_YELLOW),(3.225,_BONE)):
+            b.box([0,y,.019],[13.083,.054,.067],c,METAL)
+        for j in range(15):
+            x=(j-7)*.855
+            b.box([x,1.819,.004],[.023,2.679,.029],"cd8890",METAL)
+        # Overlapping, bent ribbons with individual enamel rosettes.
+        for i,c in enumerate((_AQUA,_BONE,_PINK)):
+            x=np.linspace(-6.477,6.477,112)
+            y=1.069+.097*i+.391*np.sin(x*1.146)+.189*np.sin(x*2.58)
+            z=x*0+.041+.008*i
+            b.grid([np.stack([x,y,z],1),np.stack([x,y+.092,z],1)],c,METAL,n=Z)
+        for j in range(12):
+            x=(j-5.5)*1.031
+            y=1.911+.218*cos(x*1.532)
+            v=.189+.051*sin(j*1.761)
+            _button(b,[x,y,.027],v,.062,_BONE,m=18)
+            _button(b,[x,y,.091],v*.864,.018,_RIDE[(j+2)%8],m=16)
+            _star(b,[x,y,.112],v*.731,_BONE)
+    # Back of the capsule row, viewed along the narrow return aisle.
+    for j in range(10):
+        with b.at([-22.682,0,3.937+.887*j],pi/2):
+            for y in (0,.791):
+                b.box([0,.489+y,-.285],[.563,.512,.038],"f4e6d0",METAL)
+                b.box([0,.511+y,-.311],[.47,.36,.021],_RIDE[j%8],METAL)
+                with b.at([0,.529+y,-.321],pi):_star(b,O,.122,_BONE)
+                for s in TWO:
+                    b.box([s*.287,.546+y,0],[.031,.357,.541],_BONE,METAL)
+                    _button(b,[s*.261,.094+y,.296],.011,.011,_SILVER,m=7)
+                b.box([-.136,.169+y,.311],[.189,.029,.106],_SILVER,METAL)
+                b.box([-.142,.313+y,.302],[.189,.013,.017],_SILVER,METAL)
+                b.box([-.068,.384+y,.301],[.041,.053,.017],_BONE,METAL)
+            b.box([0,.045,0],[.627,.086,.692],"5c6264",METAL)
+    # Electronics access hatches behind the rhythm cabinets.
+    for x in (-27.527,-32.932):
+        with b.at([x,0,20.083]):
+            for s in TWO:
+                _td_louvre(b,s*.491,1.541,.712,.489,"945743")
+                b.box([s*.493,.694,.027],[.826,.844,.055],"b74237",METAL)
+                b.box([s*.493,.699,.058],[.75,.756,.034],"ae3f39",METAL)
+                b.box([s*.493,.883,.082],[.372,.172,.019],_BONE,METAL)
+                for j in range(3):
+                    b.box([s*.493,.839+.037*j,.092],[.263,.013,.004],_GRIP,METAL)
+                _button(b,[s*.511,.393,.061],.034,.042,_SILVER,m=10)
+                b.rod([s*.919,.131,.057],[s*.919,1.834,.057],.022,_GRIP,METAL,m=7)
+    # Service belt behind the backlit wall signs. The wall face is at +Z=23.304.
+    with b.at([-26.396,0,23.304],pi):
+        for i in range(5):
+            x=(i-2)*1.476
+            b.box([x,.176,.019],[1.481,.291,.034],"bb695d",METAL)
+            b.box([x,2.976,.017],[1.449,.272,.059],_RIDE[(i+1)%8],METAL)
+            _star(b,[x,2.986,.054],.093,_BONE)
+        for s in TWO:
+            b.box([s*3.431,1.639,.039],[.107,3.123,.093],_YELLOW,METAL)
+            for y in (.334,2.264):_button(b,[s*3.431,y,.082],.029,.023,_BONE,m=10)
+    # Recessed return-air grilles above the public circulation aisles.
+    for x,z in [(-31.491,4.071),(-28.153,11.981),(-31.47,17.144),
+                (-12.633,4.177),(-11.582,15.55),(.836,-13.571),(9.303,-27.681)]:
+        with b.at([x,3.449,z],rx(pi/2)):
+            _td_louvre(b,0,0,.967,.587,"d5d0c0")
+    # Extend the aquarium wall relief into both edges of the blue hall.
+    with b.at([3.884,0,8.921],pi):
+        for i,c in enumerate(("385978","32667d","559895")):
+            x=np.linspace(-7.457,7.59,128)
+            y=.152+.083*i+.074*np.sin(x*2.21+i*.286)
+            z=x*0+.049-i*.008
+            b.grid([np.stack([x,.034+0*x,z],1),np.stack([x,y,z],1)],c,GLAZE,n=Z)
+        for j in range(9):
+            x=(j-4)*1.522
+            for k in range(3):
+                y=.748+.369*k+.213*sin(j*4.251+k*.617)
+                b.ring([x+.127*cos(j+k),y,.019],.039+.034*(k%2),.007,
+                       "99d7d3",METAL,10,4,rx(pi/2))
+        for s in TWO:
+            for j in range(9):
+                x=s*(4.835+j*.274)
+                h=.639+.923*(.5+.5*cos(j*2.168))
+                t=np.linspace(0,1,11)
+                p=np.stack([x+.124*np.sin(t*5.617+j)*t,t*h+.106,t*.022+.078],1)
+                b.tube(p,np.linspace(.052,.008,11),"529d8d" if j%2 else "74b6a5",METAL,m=6)
 
 
 def tedori():
@@ -2309,6 +3003,13 @@ def tedori():
     _midway(b)
     _small_rides(b)
     _district(b)
+    _td_ticket_back(b)
+    _td_long_walls(b)
+    _td_illusion_returns(b)
+    _td_ship_deck(b)
+    _td_skyjet_bays(b)
+    _td_arcade_fitout(b)
+    _td_forecourt(b)
     points(b,
         ticket=[-28.911,-45.91,-1.238,.161,0],
         midway=[-35.224,-23.621,-.901,.137,0],

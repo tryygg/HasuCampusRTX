@@ -75,6 +75,150 @@ def backgarden(b,w,z,deep=5.2,trees=3):
     b.light([0,.412,z-2.02],4.073,"ffcf85",.769)
 
 
+def round_stool(b,p,h=.45,r=.17,c=WALNUT,hit=True,pad=None):
+    with b.at(p):
+        b.lathe(O,[(h-.048,0),(h-.048,.917*r),(h-.041,.981*r),(h-.022,r),
+                   (h-.009,.991*r),(h-.002,.942*r),(h,.797*r),(h,0)],c,WOOD,m=36)
+        if pad:
+            b.lathe(O,[(h-.001,.84*r),(h+.006,.915*r),(h+.024,.892*r),
+                       (h+.032,.816*r),(h+.036,0)],pad,SILK,32)
+            b.ring([0,h+.016,0],r*.912,.0027,C(pad)*.78,SILK,32,6)
+        for j in range(4):
+            with b.at(O,j*pi*.5+pi*.25):
+                b.beam([0,.009,.949*r],[0,h-.033,.621*r],.037,.038,c,WOOD,bevel=.005)
+                b.rod([0,.001,r*.949],[0,.012,r*.949],.022,"41372f",PLAIN,m=14,cap=True)
+                b.beam([0,h-.078,.655*r],[.655*r,h-.078,0],.026,.051,C(c)*.87,WOOD,up=Y,bevel=.003)
+                b.rod([0,h*.386,r*.816],[r*.816,h*.386,0],.011,C(c)*.9,WOOD,m=14)
+        if hit:b.barrier(0,0,2*r+.105,2*r+.105)
+
+
+def wall_details(b,w,d,h,modern=False):
+    """Small fittings on the side walls. Stay clear of storefronts and garden windows."""
+    for s in TWO:
+        with b.at([s*w/2,0,0],-s*pi/2):
+            trim="b4a697" if modern else "69442e"
+            if modern:
+                b.box([0,h-.045,.023],[d,.091,.052],trim,METAL,bevel=.005)
+            else:
+                b.box([0,.841,.028],[d,.052,.063],trim,WOOD,bevel=.007)
+            for x,y in [(-.223*d,.328),(.316*d,.328),(.428*d,1.263)]:
+                b.box([x,y,.011],[.08,.127,.022],"e1d8c4",PLAIN,bevel=.005)
+                for side in TWO:
+                    b.box([x,y+side*.025,.023],[.053,.034,.008],"bab2a1",PLAIN,bevel=.003)
+                    if y<1:
+                        for t in TWO:b.box([x+t*.009,y+side*.025,.028],[.003,.012,.002],"46403b",PLAIN)
+            if modern:
+                with b.at([.344*d,h-.309,.031]):
+                    b.box(O,[.641,.251,.053],"c5bfb1",METAL,bevel=.009)
+                    b.box([0,0,.029],[.602,.214,.011],"4a4441",METAL)
+                    for y in np.linspace(-.09,.09,8):
+                        b.box([0,y,.041],[.596,.011,.022],"c9c6b9",METAL,rx(.338),bevel=.002)
+                    b.rod([.446,-.006,-.024],[.446,-.006,.029],.046,"ddd2c4",PLAIN,m=24,cap=True)
+                    b.ellipsoid([.446,-.006,.029],[.032,.032,.021],"c74a36",GLAZE,m=16,n=6)
+            else:
+                for j in range(3):
+                    x=(-.354+j*.025)*d
+                    b.box([x,1.72,.021],[.053,.1,.047],trim,WOOD,bevel=.007)
+                    b.tube([[x,1.72,.036],[x,1.709,.09],[x,1.723,.119],[x,1.766,.119]],
+                           .0074,"ac9059",BRASS,9,3,cap=True)
+
+
+def shop_props(b,p,style="traditional",text="本日のおすすめ",sign=True,umbrellas=True,board_x=1.363):
+    """Local front faces +Z. Keep the passage open between board and umbrella crock."""
+    with b.at(p):
+        modern=style=="modern"
+        wood="554940" if modern else WALNUT
+        b.box([0,.006,0],[1.19,.012,.611],"685749" if modern else "947759",CLOTH,bevel=.005)
+        for z in np.linspace(-.269,.269,22):
+            b.box([0,.013,z],[1.133,.003,.008],"83715d" if modern else "af9266",CLOTH)
+        if sign:
+            with b.at([board_x,0,.063],-.152):
+                for s in TWO:
+                    with b.at([0,.497,s*.118],rx(-s*.237)):
+                        b.box(O,[.489,.834,.042],wood,WOOD,bevel=.009)
+                        b.box([0,0,s*.024],[.436,.77,.013],"384443",SLATE,bevel=.005)
+                        for t in TWO:b.box([t*.254,.008,0],[.048,1.032,.064],wood,WOOD,bevel=.007)
+                        if s<0:continue
+                        b.label([0,.24,.034],.366,.188,text,"fcf1cf",ts="serif")
+                        for j in range(5):
+                            b.box([-.052,.029-j*.071,.033],[.19+.043*sin(4*j),.007,.003],"e5cda3",PAPER)
+                            b.box([.117,.029-j*.071,.033],[.066,.006,.003],"e2a583",PAPER)
+                b.rod([-.297,.992,0],[.297,.992,0],.017,"b99462",BRASS,m=24,cap=True)
+                b.barrier(0,0,.695,.636)
+        if umbrellas:
+            with b.at([-1.212,0,0]):
+                b.lathe(O,[(.001,.117),(.036,.142),(.278,.126),(.396,.147),(.414,.147),(.414,.136),
+                           (.399,.133),(.054,.121),(.052,0)],"444545" if modern else "726350",PORCELAIN,32)
+                for j,tint in enumerate(["2d4054","9c4742","b7ae8b"]):
+                    with b.at([(j-1)*.043,.054,.021*(-1)**j],rz((1-j)*.152)@rx(.085*(-1)**j)):
+                        h=.681+j*.052
+                        b.rod(O,[0,h,0],.006,"969089",METAL,m=12)
+                        b.lathe(O,[(.059,.007),(.397,.03),(.432,.041),(.545,.028),(h-.062,.045),(h-.06,.008)],
+                                tint,CLOTH,24)
+                        for i in range(8):
+                            a=i*pi/4
+                            b.beam([.026*cos(a),.546,.026*sin(a)],[.046*cos(a),h-.063,.046*sin(a)],
+                                   .003,.005,C(tint)*.77,CLOTH)
+                        b.tube([[0,h-.02,0],[0,h+.07,0],[.035,h+.103,0],[.077,h+.074,0],[.077,h+.046,0]],
+                               .012,wood,WOOD,m=12,fac=4,cap=True)
+                b.barrier(.048,0,.592,.46)
+
+
+def register(b,p,modern=False):
+    with b.at(p):
+        body="423e38" if modern else "c5bba7"
+        b.box([0,.041,0],[.364,.082,.293],body,METAL,bevel=.013)
+        b.box([0,.039,-.144],[.336,.052,.017],"4b4440",METAL,bevel=.006)
+        b.box([0,.046,-.156],[.168,.009,.012],"b3a998",METAL,bevel=.004)
+        b.rod([0,.084,.026],[0,.312,.026],.032,body,METAL,m=24)
+        for s in TWO:
+            with b.at([0,.282,.026+s*.067],rx(-s*.251) if s>0 else rot(pi)@rx(-.251)):
+                w,h=(.236,.126) if s==1 else (.361,.227)
+                b.box(O,[w,h,.031],body,PLAIN,bevel=.009)
+                b.box([0,0,.016],[w-.023,h-.023,.004],"253234",GLAZE,bevel=.002)
+                for j in range(3):
+                    b.box([-.042,h*(.237-.215*j),.019],[w*(.354+.067*j),.005,.001],"8fbeb2",PLAIN)
+                    b.box([w*.311,h*(.237-.215*j),.019],[w*.136,.006,.001],"d0b987",PLAIN)
+        with b.at([.293,.038,.032],rx(-.251)):
+            b.box(O,[.121,.067,.192],body,PLAIN,bevel=.012)
+            b.box([0,.034,-.044],[.094,.005,.066],"2a494a",GLAZE,bevel=.002)
+            for i in range(12):
+                b.box([.029*(i%3-1),.036,.016+.02*(i//3)],[.022,.009,.016],
+                      "5a8b77" if i==11 else "554d45",PLAIN,bevel=.003)
+        b.box([-.256,.059,0],[.118,.118,.176],body,PLAIN,bevel=.009)
+        b.box([-.256,.119,0],[.087,.003,.018],"372f2a",PLAIN)
+        b.box([-.256,.159,.019],[.077,.091,.002],IVORY,PAPER,rx(.447))
+
+
+def cash_counter(b,p,w,d,h=.95,modern=False):
+    with b.at(p):
+        wood="796558" if modern else "75442a"
+        rectall(b,0,0,w-.076,d-.044,.023,h-.049,wood,WOOD,.014)
+        b.box([0,.042,0],[w-.127,.084,d-.099],"493226",WOOD,bevel=.008)
+        over(b,[0,h,0],w,d,"c3b29a" if modern else PINE,WOOD,.053,.012)
+        for x in np.linspace(-w/2+.077,w/2-.077,max(3,int(w/.094))):
+            b.box([x,h*.47,d/2-.014],[.044,h-.168,.031],C(wood)*(1.134+.05*cos(x*23)),WOOD,bevel=.005)
+        for x in (-w*.235,w*.235):
+            for y in (.326,.688):
+                b.box([x,h*y,-d/2+.016],[w*.439,h*.327,.028],C(wood)*.91,WOOD,bevel=.005)
+                b.rod([x-.073,h*y+.075,-d/2-.017],[x+.073,h*y+.075,-d/2-.017],.008,"c1a16e",BRASS,m=12)
+        register(b,[-.114*w,h,-.048],modern)
+        b.lathe([.297*w,h,.171],[(0,.089),(.019,.116),(.022,.114),(.012,.093),(.008,0)],
+                "455642",GLAZE,32,scale=(1,.68))
+        with b.at([.328*w,h,-.136]):
+            b.box([0,.008,0],[.189,.016,.116],"d3e4e0",GLASS,bevel=.004)
+            b.box([0,.132,0],[.18,.254,.008],"deedea",GLASS,rx(-.157),bevel=.003)
+            b.box([0,.127,.006],[.164,.222,.003],"eadbbd",WASHI,rx(-.157))
+            b.label([0,.122,.011],.148,.085,"お会計","57372a",rx(-.157),ts="serif")
+        for j in range(4):
+            x=-.391*w
+            z=-d*.5-.067-j*.026
+            b.box([x,h*.514,z],[.189,.259,.024],C("cca770")*(.917+.026*j),WASHI,bevel=.004)
+            b.tube([[x-.052,h*.632,z],[x-.049,h*.739,z],[x,h*.77,z],[x+.049,h*.739,z],
+                    [x+.052,h*.632,z]],.0032,"68513b",ROPE,m=6,fac=3)
+        b.rod([-.391*w,h*.768,-.151],[-.391*w,h*.768,-d*.5-.173],.008,"9f855f",METAL,m=16,cap=True)
+
+
 def interior(b,w,d,h=2.837,wall='ddcaa8',wood="704737",floor='plank',planks='b18360',
              modern=False,garden=0,lights='warm',ceiling='a4714b',back=True,front=True):
     """Room centred at zero. Garden looks out across -Z. An open front is furnished separately."""
@@ -124,6 +268,7 @@ def interior(b,w,d,h=2.837,wall='ddcaa8',wood="704737",floor='plank',planks='b18
                 if lights=="white":
                     litbar(b,x,h-.057,z,1.782,.212)
                     b.light([x,h-.185,z],4.693,"fff7e9",.524)
+    wall_details(b,w,d,h,modern)
     if garden:backgarden(b,w,-d/2-.1,deep=garden)
     b.metadata["sounds"]={"shop":[[0,1.21,d*.482]],"wild":.113 if garden else .041}
     if garden:b.metadata["sounds"]["tree"]=[[0,3,-d/2-2.02]]
@@ -159,6 +304,25 @@ def shopfront(b,w,d,h,title,wood=DARK,fabric='303951',opening=1.54,shift=0,glass
             for x in np.arange(-w*.5+.113,w*.5,.289):
                 b.box([x,h-.164,.347],[.065,.132,.943],wood,WOOD,rx(.276))
             b.box([0,h-.191,.813],[w,.109,.142],wood,WOOD)
+        trim="95897b" if modern else "634633"
+        b.box([shift,.004,0],[opening,.012,.19],trim,METAL,bevel=.004)
+        for s in TWO:
+            b.box([shift,.011,.043*s],[opening,.004,.012],"51483a",METAL)
+            b.box([shift,2.214,.044*s],[opening+.035,.024,.029],trim,METAL,bevel=.003)
+            edge=shift+s*opening/2
+            for face in TWO:
+                with b.at([edge,1.026,.079*face],0 if face>0 else pi):
+                    for y in (-.122,.122):
+                        b.rod([0,y,0],[0,y,.051],.012,trim,METAL,m=16,cap=True)
+                        b.rod([0,y,0],[0,y,.006],.023,trim,BRASS,m=20,cap=True)
+                    b.rod([0,-.134,.05],[0,.134,.05],.014,trim,BRASS,m=20,cap=True)
+            for y in (.278,1.862):
+                b.rod([edge,.0+y,.092],[edge,.116+y,.092],.017,trim,METAL,m=16,cap=True)
+        b.box([shift,.014,-.407],[min(opening-.105,1.346),.022,.541],
+              "6d6861" if modern else "ad8862",CLOTH,bevel=.007)
+        for i in range(15):
+            b.box([shift,.026,-.62+.031*i],[min(opening-.16,1.308),.003,.012],
+                  "55534d" if modern else "97714b",CLOTH)
         if fabric:
             noren(b,[shift,2.281,.229],opening+.096,.575,fabric,title,5,breeze=.456)
         if lantern:
@@ -172,7 +336,17 @@ def shopfront(b,w,d,h,title,wood=DARK,fabric='303951',opening=1.54,shift=0,glass
     b.roof(0,z+.279,w,.684)
 
 
-def lane(b,w,d,h,length=25,depth=5.1,theme='tea',city=False):
+def storefront_clearance(b,w,d,length,opening,shift=0,pots=1.28,edge=.617):
+    """Shield the recessed street façades and projecting planters; leave the actual doorway clear."""
+    z=d/2
+    for s in TWO:
+        end=shift+s*(opening*.5-.073)
+        outer=s*(length/2+.05)
+        b.barrier((end+outer)*.5,z+.197,abs(outer-end),edge+.037)
+        b.barrier(s*(w*.5-.489),z+.602,pots,pots+.202)
+
+
+def lane(b,w,d,h,length=25,depth=5.1,theme='tea',city=False,planters=None):
     z=d/2;far=z+depth
     bed(b,0,z+depth*.59,128,depth+86,"77736f",SLATE,-.108)
     paver(b,0,z+depth*.5,length+4,depth,-.044,.571,'aaa398' if city else 'c2b3a3',brick=not city)
@@ -203,8 +377,20 @@ def lane(b,w,d,h,length=25,depth=5.1,theme='tea',city=False):
         for j in [0,1]:
             b.box([s*(length*.827),1.932+j*2.913,z+depth*.5],[8,3.116,depth+8],'cebfac',60)
             b.box([s*(length*.827-4.02),2.42+j*2.913,z+depth*.5],[.124,1.264,depth+6],"637a86",WINDOW)
-        flowerpot(b,[s*(w*.5-.489),-.046,z+.572],.197,.96)
-        b.barrier(s*(w*.5-.489),z+.572,.63,.704)
+            # Return faces of the buildings at either end of the lane.
+            with b.at([s*(length*.827-4.06),j*2.913,z+depth*.5],-s*pi/2):
+                b.box([0,1.924,.031],[depth+7.92,3.111,.106],"a88d73" if j else "705848",60)
+                for bay in range(-3,4):
+                    with b.at([bay*1.721,0,.094]):
+                        b.box([0,1.876,0],[1.374,1.483,.094],"554033",WOOD,bevel=.012)
+                        b.box([0,1.886,.051],[1.272,1.361,.039],"7d8a8c" if (bay+j)%3 else "a09f89",WINDOW)
+                        for u in range(-3,4):
+                            b.box([u*.18,1.881,.082],[.028,1.388,.036],"543c2c",WOOD)
+                        b.box([0,1.126,.122],[1.489,.077,.243],"5f4c40",WOOD,bevel=.005)
+                b.box([0,2.912,.236],[depth+7.944,.121,.66],"504842",SLATE,rx(.214))
+        px=s*(w*.5-.489) if planters is None else planters[int(s>0)]
+        flowerpot(b,[px,-.046,z+.572],.197,.96)
+        b.barrier(px,z+.572,.63,.704)
     b.metadata["sounds"].update(tree=[[10,3,z+depth*.5]],transit=[[length,1,z+2.112]])
 
 
@@ -260,11 +446,16 @@ def small_vase(b,p,r=.09,c="63706c",heights=.39):
                    (r*2.639,r*.342),(r*2.673,r*.228),(r*2.373,r*.19)],c,PORCELAIN,m=26)
         for j in range(4):
             tip=V(U(-.157,.163),r*2.379+heights*U(.72,1.185),U(-.116,.12))
-            b.tube([[0,r*2.17,0],tip*[.15,.817,.3],tip],.0028,"50704e",WOOD,6,4)
-            floret(b,tip,U(.028,.048),choose(["efc0b8","eca8a1","ead2a1"]),8)
-            for a in [1.616,-1.616]:
-                with b.at(tip-[0,.095,0],rx(-.408)):
-                    fine_petal(b,O,.024,.096,.045,a,"4a7359",CLOTH)
+            # Anchor each blade on the actual bent stem, including in very short bud vases.
+            tip[[0,2]]*=min(1.,heights/.204)
+            stem=smooth([[0,r*2.274,0],[.0,r*2.717,.0],
+                         [tip[0]*.411,r*2.717+(tip[1]-r*2.717)*.621,tip[2]*.393],tip],4)
+            b.tube(stem,.0028,"50704e",WOOD,6)
+            floret(b,tip,U(.028,.048)*min(1.,heights/.138),choose(["efc0b8","eca8a1","ead2a1"]),8)
+            size=min(1.,heights/.183)
+            for i,a in enumerate((1.616,-1.616)):
+                with b.at(stem[9+i*3],rx(-.408)):
+                    fine_petal(b,O,.024*size,.096*size,.045*size,a,"4a7359",CLOTH)
 
 
 def foldedcloth(b,p,w,d,c,slant=0):
@@ -293,27 +484,69 @@ def giftwall(b,p,a,w,rows=5,goods='fabric',cabinet="7a503b"):
                     elif goods=='fabric':
                         for t in range(R.randrange(3,8)):
                             foldedcloth(b,[x1,y+t*.029,-.177],sx*.257,.286,col(tint,IVORY,U(.025,.451)),U(-.053,.062))
+                    elif goods in ("confection","castella"):
+                        # Lacquer shelving and wrapped retail boxes, including the end faces.
+                        # Keep the number of parcels and the surrounding street layout stable.
+                        count=R.randrange(2,5)
+                        palette=(("98352f","c64a37","eee4ce","e6bf7e","a72626","eccb9c") if goods=="castella"
+                                 else ("9d565c","b97c6b","b6b67b","c8a966","ecd8af","679a8e"))
+                        box_color=palette[(i+2*j+k)%len(palette)]
+                        span=sx*(.238+.008*((i+j+k)%4))
+                        for t in range(count):
+                            ht=.067+.003*((i+k+j)%4)
+                            with b.at([x1,y+ht*(t+.5),-.169+.009*sin(j*2+i+t)],.012*cos(i+j+t)):
+                                b.box(O,[span,ht-.003,.288],C(box_color)*(.961+.056*cos(t+j)),WASHI,bevel=.004)
+                                b.box([0,.014,0],[span+.003,.005,.292],C(box_color)*.683,PAPER)
+                                b.box([.019,0,0],[.061,ht-.001,.294],"efe3c5",WASHI)
+                                b.box([.019,0,.149],[.039,.033,.002],"a13528",PAPER)
+                                if (j+i+t)%3==0:
+                                    b.label([.019,0,.151],.032,.021,"卵" if goods=="castella" else "菓",
+                                            "fff6ca",ts="brush")
+                        if k==0:
+                            b.label([x,y-.02,.029],.111,.024,
+                                    ("かすていら" if goods=="castella" else "季節の菓子"),"4b3026",ts="serif")
                     else:
                         for t in range(R.randrange(2,5)):
                             b.box([x1,y+.032+t*.065,-.166],[sx*.264,.063,.28],tint,WASHI)
                             b.box([x1,y+.033+t*.065,-.166],[.064,.065,.284],"eedbbc",PAPER)
                             b.box([x1,y+.033+t*.065,-.021],[.027,.025,.004],"b24538",PAPER)
                 b.box([x,y-.02,.018],[.127,.041,.014],"f5e5bf",WASHI)
-                b.box([x,y-.02,.026],[.07,.013,.003],"594137",PLAIN)
+                if goods not in ("confection","castella"):
+                    b.box([x,y-.02,.026],[.07,.013,.003],"594137",PLAIN)
+
+
+def brush_tool(b,p,length=.19,tip_color="4d392d",rest=False):
+    with b.at(p):
+        s=length/.19
+        if rest:
+            b.box([0,.006*s,-.001],[.058*s,.012*s,.023*s],"75928d",PORCELAIN,bevel=.004*s)
+            for x in (-.021,.021):
+                b.ellipsoid([x*s,.011*s,-.001],[.008*s,.007*s,.011*s],"85a09a",PORCELAIN,16,6)
+        with b.at([0,(.017 if rest else .006)*s,0],rx(pi*.5)):
+            b.lathe(O,[(s*y,s*r) for y,r in [(-.095,0),(-.095,.003),(-.093,.0044),(-.077,.0042),
+                                              (-.064,.0051),(-.061,.0046),(-.007,.0051),(-.003,.0056),
+                                              (.001,.005),(.045,.0057),(.06,.0053)]],"aa7139",WOOD,24)
+            for i,y in enumerate([-.079,-.064,-.004,.039,.045]):
+                b.ring([0,s*y,0],s*(.0046 if i<2 else .00545),s*.00072,"674120",WOOD,22,4)
+            b.rod([0,.047*s,0],[0,.065*s,0],.00591*s,"c79f67",BRASS,m=24,cap=True)
+            for y in (.048,.052,.064):b.ring([0,y*s,0],s*.00593,s*.00064,"76512e",BRASS,24,5)
+            shape=[(.065,.0053),(.069,.0058),(.078,.00447),(.084,.00324),(.092,.0012),(.095,.00021)]
+            pigment=[col("e2c9a4",tip_color,t) for t in (.119,.172,.415,.796,.956,1)]
+            b.lathe(O,[(y*s,r*s) for y,r in shape],np.repeat(pigment,25,axis=0),CLOTH,24)
 
 
 def brush(b,p,a=0,size=1):
     with b.at(p,a):
-        b.rod([0,0,-.119*size],[0,0,.067*size],.0046*size,"423127",WOOD,s=.006*size,m=10,cap=True)
-        b.rod([0,0,.067*size],[0,0,.085*size],.0066*size,"b1a288",BRASS,m=12,cap=True)
-        b.rod([0,0,.085*size],[0,0,.112*size],.0067*size,"866048",CLOTH,s=.00041,m=12,cap=True)
+        brush_tool(b,[0,-.006*size,0],.219*size)
 
 
 def plate(b,p,r,h,c="ebe2d3",k=PORCELAIN,m=34):
     with b.at(p):
-        b.lathe(O,[(0,r*.47),(.004,r*.522),(h*.374,r*.723),(.96*h,r), (h,r*.984),(.907*h,r*.948),
-                   (.334*h,r*.575),(.31*h,.0)],c,k,m=m)
-        b.ring([0,h*.976,0],r*.989,.0013,"b09453",BRASS,m=m,minor=6)
+        m=max(32,m)
+        b.lathe(O,[(.001,0),(0,r*.437),(.001,r*.504),(h*.197,r*.52),(h*.297,r*.678),
+                   (h*.559,r*.861),(h*.916,r*.998),(h,r),(.99*h,r*.976),(.876*h,r*.93),
+                   (.474*h,r*.778),(.339*h,r*.575),(.31*h,.0)],c,k,m=m)
+        b.ring([0,h*.963,0],r*.989,.00113,"b09453",BRASS,m=m,minor=6)
 
 
 def matcha(b,p,c="65524b",r=.062,tea='789030',height=.073):

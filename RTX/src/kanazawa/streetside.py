@@ -421,6 +421,21 @@ def disc(b,p,r,d,c,k=METAL,m=36):
     b.rod(p-Z*d,p,r,c,k,m=m,cap=True)
 
 
+def _tate_wire(b,a,d):
+    """Closed rectangular wire in local XY. Use matching miter sections on
+    the first and last ring, so no edge turns into a spike at the seam."""
+    corners=A([[-1,-1,0],[1,-1,0],[1,1,0],[-1,1,0],[-1,-1,0]],dtype=float)
+    path=corners*V(a,d,0)
+    phase=np.linspace(0,tau,6)[None,:,None]
+    side=corners[:,None]*np.cos(phase)
+    axial=Z*np.sin(phase)
+    p=path[:,None]+.004*(side+axial)
+    n=norm(side/math.sqrt(2)+axial)
+    distance=np.r_[0,np.cumsum(np.linalg.norm(np.diff(path,axis=0),axis=1))]
+    uv=np.stack(np.meshgrid(phase.ravel()*.004,distance),axis=-1)
+    b.grid(p,"726d67",METAL,uv=uv,n=n)
+
+
 def bicycle(b,p,a=0,frame="535356",basket=True):
     """Small city bicycle, with a separate front basket and rear rack."""
     with b.at(p,a):
@@ -457,7 +472,8 @@ def bicycle(b,p,a=0,frame="535356",basket=True):
                 f=j/4
                 with b.at([.598,.731+.246*f,0],rx(.5*pi)):
                     a=.119+.042*f;d=.137+.031*f
-                    b.tube([[-a,-d,0],[a,-d,0],[a,d,0],[-a,d,0],[-a,-d,0]],.004,"726d67",METAL,m=5)
+                    if b.key=="tatemachi":_tate_wire(b,a,d)
+                    else:b.tube([[-a,-d,0],[a,-d,0],[a,d,0],[-a,d,0],[-a,-d,0]],.004,"726d67",METAL,m=5)
             for s in TWO:
                 for i in np.linspace(-1,1,7):
                     for j in range(2):
@@ -519,8 +535,9 @@ def boutique(b,w):
         for i in range(3):
             wx=x+(i-1)*.584
             h=1.081 if i!=1 else 1.435
-            b.box([wx,h*.5,-.473],[.45,h,.427],"f2debf",WASHI)
-            watch(b,[wx,h+.093,-.268],.098,"213841" if i%2 else "631d21")
+            b.box([wx,h*.5,-.473],[.45,h,.427],"f2debf",WASHI,bevel=.017)
+            _tate_casing(b,wx,h,"eed9b5" if j else "957963")
+            watch(b,[wx,h+.135,-.236],.098,"213841" if i%2 else "631d21")
             litbar(b,wx,2.887,-.375,.157,.237,h=.059)
         facing(b,[x,1.628,-.078],span-.14,2.57,"cbdce2")
         if j==0:
@@ -544,9 +561,408 @@ def boutique(b,w):
             if i:b.label([0,.037,.092],.253,.112,"10","254169",ts="sans")
     b.barrier(-1.94,1.869,.475,.448)
     bicycle(b,[-5.965,0,1.915],-.09,"353235")
+    _tate_rack(b,[-5.965,0,1.915],-.09)
 
 
-def shopwindow(b,w,j):
+# The public street stays 430 m long. The visible retail depth is the recess
+# between the glass and the structural wall, not a second walkable interior.
+_CLOTHING=("洋服","SELECT","古着","日々","帽子")
+_CAFE=("珈琲","茶房","珈琲と焼菓子","喫茶","CAFE","茶舗","DINER","PATISSERIE")
+_BRONZE="bf965d"
+_FELT="3e393d"
+_DYE=("928782","456c76","63566a","b87e61","cead72","d3c9ac","3e4955","425e55")
+
+
+def _draped(b,profile,c,phase=0,folds=5,m=14):
+    # Horizontal sections describe half-width, depth, seam bias and fullness.
+    t=np.linspace(0,tau,m+1)
+    rows=[]
+    for h,w,d,shift,amount in profile:
+        pleats=1+amount*np.sin(folds*t+phase+h*.72)
+        rows.append(np.stack([w*pleats*np.cos(t),h+amount*.043*np.sin(3*t+phase),
+                              shift+d*pleats*np.sin(t)],axis=1))
+    pts=A(rows)
+    uv=np.stack(np.meshgrid(np.linspace(0,1,m+1),[row[0] for row in profile]),-1)
+    b.grid(pts,c,CLOTH,uv=uv,smoothx=True)
+
+
+def _shop_hat(b,p,c,broad=False):
+    with b.at(p):
+        brim=.213 if broad else .164
+        b.lathe(O,[(0,.084),(.018,brim),(.026,brim),(.037,.113),
+                   (.109,.108),(.146,.071),(.149,.001)],c,CLOTH,m=16,scale=(1,.923))
+        b.lathe(O,[(.047,.115),(.074,.113)],"603e36",CLOTH,m=16,scale=(1,.923))
+
+
+def _dress_form(b,accent,phase,skirt):
+    # Lacquered display dummy, on a weighted base and a telescopic fitting.
+    b.lathe(O,[(0,.204),(.024,.204),(.042,.126),(.046,.027),(.979,.022)],_BRONZE,BRASS,m=16)
+    b.lathe([0,.943,0],[(0,.148),(.245,.117),(.366,.134),(.452,.049),(.577,.056),(.61,.012)],
+            "e0cbb2",WASHI,m=14,scale=(1,.707))
+    _draped(b,[(.267,.301,.193,.01,.148),(.309,.298,.191,.013,.141),
+               (.662,.209,.142,.003,.107),(.932,.149,.105,0,.036),
+               (.971,.166,.107,0,.038)],"444452" if skirt else "8c735f",phase,m=20)
+    _draped(b,[(.849,.192,.143,.014,.079),(.971,.161,.124,.006,.051),
+               (1.184,.192,.146,.026,.023),(1.314,.238,.117,0,.021),
+               (1.379,.176,.099,-.004,.016),(1.41,.079,.074,0,.003)],accent,phase,m=16)
+    for s in TWO:
+        b.tube([[s*.179,1.322,0],[s*.237,1.23,.011],[s*.274,1.058,.047],
+                [s*.284,.941,.064]],[.078,.073,.063,.053],C(accent)*.946,CLOTH,m=9,cap=True)
+        b.rod([s*.284,.956,.064],[s*.285,.922,.074],.057,IVORY,CLOTH,m=10)
+        b.add([[s*.028,1.422,.071],[s*.126,1.363,.097],[s*.067,1.228,.172]],
+              [[0,1,2]],"f4e6d1",CLOTH,Z)
+    b.lathe([0,.976,.006],[(0,.164),(.054,.17)],"715242",WOOD,m=16,scale=(1,.801))
+    b.box([0,1.005,.148],[.069,.047,.018],_BRONZE,BRASS)
+    b.tube([[0,1.207,.178],[0,1.092,.153],[0,.994,.14]],.006,"e5d6c1",CLOTH,m=5)
+    _shop_hat(b,[0,1.499,0],C(accent)*.687,skirt)
+
+
+def _garment_rail(b,width,tones,rng):
+    b.rod([-width*.44,2.208,-.479],[width*.44,2.208,-.479],.022,_BRONZE,BRASS,m=10,cap=True)
+    for s in TWO:
+        b.rod([s*width*.401,2.197,-.479],[s*width*.401,2.699,-.479],.016,_BRONZE,BRASS,m=7)
+    for j in range(4):
+        p=V(width*.191*(j-1.5),2.208,-.479)
+        with b.at(p,1.122+rng.uniform(-.067,.067)):
+            c=tones[j]
+            b.tube([[.026,-.013,0],[.024,.021,0],[-.016,.026,0],[-.029,-.012,0],
+                    [0,-.045,0],[0,-.105,0]],.007,_BRONZE,BRASS,m=5)
+            b.tube([[-.224,-.184,0],[0,-.105,0],[.224,-.184,0]],.015,"b88558",WOOD,m=6)
+            lo=rng.uniform(-1.246,-.788)
+            _draped(b,[(lo,.246,.074,.021,.114),(lo+.035,.244,.072,.021,.101),
+                       (-.496,.217,.071,.004,.076),(-.218,.243,.083,0,.042),
+                       (-.153,.171,.056,0,.016),(-.125,.065,.033,0,.01)],c,j,3,10)
+            for s in TWO:
+                b.rod([s*.213,-.204,0],[s*.278,lo*.62,.046],.071,C(c)*.928,CLOTH,s=.044,m=6,cap=True)
+            b.rod([-.021,lo+.014,.087],[.024,-.17,.064],.008,C(c)*.765,CLOTH,m=5)
+    b.box([0,.484,-.536],[width*.815,.082,.471],"a08063",WOOD)
+    for s in TWO:b.box([s*width*.338,.402,-.536],[.049,.123,.339],_BRONZE,METAL)
+
+
+def _leather_bag(b,p,c,scale,shape):
+    # A folded gusset, front flap, leather straps and a brass clasp.
+    with b.at(p):
+        w,h,d=.161*scale,(.179 if shape else .242)*scale,.079*scale
+        def loop(u,v,y):
+            return A([[-.79*u,y,-v],[.79*u,y,-v],[u,y,-.57*v],[u,y,.57*v],[.79*u,y,v],
+                      [-.79*u,y,v],[-u,y,.57*v],[-u,y,-.57*v],[-.79*u,y,-v]])
+        b.grid([loop(w*.863,d*.938,0),loop(w,d,h*.267),loop(w*.849,d*.753,h),
+                loop(.001,.001,h-.018)],c,URUSHI,smoothx=True)
+        b.box([0,h*.747,d*.873],[w*1.364,h*.452,.023],C(c)*1.14,URUSHI,a=rx(-.09))
+        b.box([0,h*.522,d+.013],[.042,.04,.012],_BRONZE,BRASS)
+        for s in TWO:
+            b.tube([[s*w*.545,h*.93,.015],[s*w*.458,h+.054,.015],[s*w*.247,h+.089,.028],
+                    [0,h+.091,.028]],.013,C(c)*.741,URUSHI,m=6)
+            b.box([s*w*.522,h*.805,d*.975],[.021,h*.278,.014],C(c)*.695,URUSHI)
+
+
+def _pottery(b,p,c,h,w,type_):
+    # Inward-turned rim, recessed foot, and a glaze band. The form is also
+    # used for tea cannisters and narrow-necked ceramics in the craft windows.
+    lip,shoulder,neck=((.43,.876,.386),(.726,1.,.681),(.899,.923,.89))[type_%3]
+    profile=[(0,w*.627),(.076*h,w*.705),(.354*h,w),(.639*h,w*shoulder),
+             (.819*h,w*neck),(.95*h,w*lip),(h,w*lip),(.996*h,max(.007,w*lip-.011)),
+             (.781*h,max(.004,w*neck-.013))]
+    b.lathe(p,profile,c,GLAZE,m=12)
+    if type_==2:
+        b.rod(A(p)+Y*(h*.941),A(p)+Y*(h*1.029),w*.927,_BRONZE,BRASS,m=12,cap=True)
+
+
+def _window_coffee(b,p,c,scale):
+    with b.at(p):
+        r=.088*scale
+        b.lathe(O,[(0,r*.54),(.021,r*.674),(.075,r*.937),(.114,r),(.117,r*.919),(.083,r*.841)],
+                c,PORCELAIN,m=14)
+        b.rod([0,.093,0],[0,.098,0],r*.899,"65412d",GLAZE,m=14,cap=True)
+        b.tube([(r*.91,.036,0),(r*1.36,.046,0),(r*1.46,.085,0),(r*1.28,.108,0),(r*.92,.097,0)],
+               .011,c,PORCELAIN,m=6)
+
+
+def _window_print(b,p,w,h,c,phase):
+    # Small framed landscape assembled from curved paper cutouts.
+    with b.at(p,rx(-.097)):
+        b.box(O,[w,h,.044],"785b45",WOOD)
+        b.box([0,0,.025],[w*.899,h*.93,.016],"f1e8d4",PAPER)
+        b.box([0,0,.038],[w*.791,h*.788,.014],c,PAPER)
+        for j in range(3):
+            x=np.linspace(-.396*w,.396*w,11)
+            y=h*(-.17+.078*j+.058*np.sin(x*9+phase)+.06*np.sin(x*17+phase*j))
+            z=x*0+.056-.003*j
+            b.grid([np.stack([x,y*0-.384*h,z],1),np.stack([x,y,z],1)],
+                   ("506c66","75938a","b3b6a5")[j],PAPER,n=Z)
+        disc(b,[w*.154,h*.17,.058],min(w,h)*.092,.008,"f9d493",PAPER,m=20)
+
+
+def _tate_boot(b,c,short):
+    # A shaped heel, stitched welt, rolled topline, and laced upper.
+    foot=A([[-.138,0],[-.126,-.046],[-.061,-.054],[.012,-.051],[.081,-.06],
+            [.138,-.049],[.163,-.021],[.167,.021],[.131,.053],[.061,.062],
+            [-.016,.046],[-.087,.051],[-.129,.039],[-.138,0]])
+    def ring(h,s,shift=0):
+        return np.stack([foot[:,0]*s+shift,np.zeros(len(foot))+h,foot[:,1]*s],1)
+    b.grid([ring(0,.966),ring(.021,1.021),ring(.032,.992)],"423c36",URUSHI,smoothx=True)
+    b.grid([ring(.024,1.025),ring(.031,1.027)],"c89d6c",WOOD,smoothx=True)
+    lift=.141 if short else .229
+    q=ring(.061,.939)
+    q[:,1]+=.049/(1+np.exp(32*foot[:,0]))
+    collar=ring(lift,.403,-.062)
+    collar[:,2]*=1.719
+    collar[:,1]-=np.maximum(0,collar[:,0]+.059)*.326
+    b.grid([ring(.029,.965),q,collar],c,CLOTH,smoothx=True)
+    throat=collar.copy()
+    throat[:,2]*=.762
+    throat[:,0]=-.062+(throat[:,0]+.062)*.81
+    b.grid([collar,throat,throat-Y*.071],C(c)*.749,CLOTH,smoothx=True)
+    b.ellipsoid([-.064,lift-.042,0],[.054,.016,.028],"2d2927",URUSHI,9,4)
+    for i in range(4):
+        t=.189+i*.16
+        edge=((1-t)*q+t*collar)[[5,6,7,8]]
+        edge[1:3]+=V(.004,.005,0)
+        b.tube(edge,.0044,"ecdfc7",CLOTH,m=5)
+    b.tube(collar,.004,C(c)*.774,URUSHI,m=5)
+
+
+def _tate_pastry(b,p,chocolate):
+    with b.at(p):
+        b.lathe(O,[(0,.076),(.014,.117),(.023,.136),(.03,.128),(.019,.084),(.018,.001)],
+                "ece1cb",PORCELAIN,m=14)
+        topping="744334" if chocolate else "e9c680"
+        b.lathe([0,.017,0],[(0,.079),(.059,.083),(.081,.079),(.089,.07),(.09,.001)],
+                topping,FOOD,m=14)
+        b.lathe([0,.047,0],[(0,.084),(.014,.084)],IVORY,FOOD,m=14)
+        for j in range(4):
+            a=pi*j*.5
+            b.ellipsoid([.026*sin(a),.119,.026*cos(a)],[.023,.026,.025],
+                        "c04338" if j%2 else IVORY,FOOD,7,4)
+
+
+def _shop_display(b,step,i,j,name,trim,variant):
+    """Contents face +Z, behind the glass at local z=-.046. Reuse the
+    original fixture's random draws for its palette, and keep all additional
+    variation local to this bay. No later tree, doorway or sign is re-seeded."""
+    rng=random.Random(14077*j+379*i+int(abs(b.origin[2])*1000))
+    if j%3==1:
+        tones=[choose(["e8e0d5","936558","6c9290","6b5c70","888785","c29a61"]) for _ in range(4)]
+        sizes=[rng.uniform(.101,.356) for _ in range(6)]
+    else:
+        sizes=[];tones=[]
+        for _ in range(9):
+            sizes.append(U(.101,.356))
+            tones.append(choose(["583d32","423233","7b3a3d","ffd9a2","456674","b46d35","7c816d"]))
+    if name=="BELSEL":name=("SELECT","本","GALLERY","和雑貨","古着","革小物")[i%6]
+    if j%6==0 and j%5!=1:name=("洋服","古着","SELECT","帽子")[(j//6)%4]
+    amber=rng.choice(("ccb490","ae987d","ae7960","e4cfb5"))
+    if name in _CLOTHING:
+        if variant%2==0 and name!="帽子":_garment_rail(b,step,tones,rng)
+        elif name=="帽子" and i%2==0:
+            for row in range(2):
+                y=.692+.694*row
+                b.box([0,y,-.532],[step*.92,.043,.566],trim,WOOD)
+                for s in TWO:
+                    p=V(s*step*.191,y+.022,-.472)
+                    tall=rng.uniform(.106,.236)
+                    b.lathe(p,[(0,.094),(.017,.094),(.035,.028),(tall,.026),(tall+.031,.092)],
+                            amber,WOOD,m=10)
+                    _shop_hat(b,p+Y*(tall+.031),rng.choice(_DYE),s<0)
+        else:
+            height=rng.uniform(.092,.291)
+            b.box([0,.354+height*.5,-.493],[.612,height,.474],amber,WOOD,bevel=.011)
+            with b.at([.036,.354+height,-.481],rng.uniform(-.362,.32)):
+                _dress_form(b,rng.choice(_DYE),rng.random()*tau,variant%3!=1)
+        return
+    if name in ("本","GALLERY","金澤","手仕事"):
+        _window_print(b,[.036,1.689,-.714],step*.686,.941,rng.choice(("a8c7c9","cf9e85","94a3b6")),j)
+        for k in range(2):
+            x=step*(k-.5)*.384
+            h=rng.uniform(.161,.319)
+            b.box([x,.352+h*.5,-.492],[step*.329,h,.516],amber,WOOD)
+            if k:
+                _window_print(b,[x,.349+h+.229,-.489],step*.291,.458,"c3bca9",i)
+            else:
+                for a in range(4):
+                    with b.at([x,.372+h+a*.054,-.486],rng.uniform(-.214,.188)):
+                        b.box(O,[.329,.052,.244],rng.choice(_DYE),PAPER)
+                        b.box([.009,0,.006],[.318,.037,.243],IVORY,PAPER)
+        return
+    if name in ("美容室","髪結"):
+        b.box([0,1.688,-.843],[step*.753,1.503,.063],_BRONZE,BRASS,bevel=.023)
+        b.box([0,1.684,-.807],[step*.702,1.439,.021],"b1b5ae",MIRROR)
+        b.box([0,.851,-.491],[step*.869,.104,.565],amber,WOOD)
+        for t in TWO:b.box([t*.388*step,.594,-.491],[.051,.483,.405],trim,WOOD)
+        for t in [-.263,0,.245]:
+            p=V(t*step,.904,-.457)
+            h=rng.uniform(.156,.356)
+            _pottery(b,p,rng.choice(_DYE),h,.061,0)
+            b.rod(p+Y*h,p+Y*(h+.049),.027,_BRONZE,BRASS,m=9,cap=True)
+        return
+    if name=="青果":
+        for row in range(2):
+            y=.532+.477*row
+            b.box([0,y,-.435],[step*.85,.169,.41],"b48450",WOOD)
+            for t in TWO:b.box([t*step*.413,y-.127,-.467],[.041,.263,.364],trim,WOOD)
+            co=("d5974a","b9483d","98aa58")[(row+variant)%3]
+            for k in range(6):
+                r=rng.uniform(.062,.086)
+                b.ellipsoid([(k-2.5)*.121*step,y+.111+r*.532,-.443+rng.uniform(-.048,.068)],
+                            [r,r*.937,r],C(co)*rng.uniform(.913,1.031),FRUIT,8,5)
+        return
+    # Staggered floating shelves with metal brackets and shallow price stands.
+    for k,y in enumerate((.809,1.431)):
+        b.box([0,y,-.577],[step*.962,.048,.527],trim,WOOD)
+        for s in TWO:
+            x=s*step*.357
+            b.box([x,y-.092,-.768],[.032,.153,.223],_BRONZE,METAL)
+        if name in ("革小物","靴"):
+            for s in TWO:
+                with b.at([s*step*.207,y+.024,-.492],s*rng.uniform(.051,.246)):
+                    leather=rng.choice(_DYE)
+                    if name=="靴":
+                        with b.at(O,-.661):_tate_boot(b,leather,(k+i)%2==0)
+                    else:_leather_bag(b,O,leather,rng.uniform(.804,1.146),(i+k+int(s>0))%2)
+        elif name in ("時計","眼鏡"):
+            for s in TWO:
+                x=s*.213*step
+                b.box([x,y+.102,-.499],[.201,.148,.196],amber,WOOD)
+                if name=="時計":
+                    b.box([x,y+.306,-.502],[.083,.315,.048],_FELT,URUSHI,rx(-.112))
+                    disc(b,[x,y+.312,-.466],.097,.049,_BRONZE,BRASS,m=20)
+                    disc(b,[x,y+.312,-.454],.087,.016,rng.choice(_DYE),GLAZE,m=20)
+                    for t in [-.735,1.111]:
+                        b.rod([x,y+.312,-.451],[x+.056*sin(t),y+.312+.056*cos(t),-.451],.004,IVORY,m=5)
+                else:
+                    for d in TWO:
+                        b.ring([x+d*.064,y+.23,-.414],.051,.006,_FELT,METAL,15,5,rx(pi/2))
+                        b.rod([x+d*.111,y+.231,-.415],[x+d*.111,y+.18,-.592],.005,_FELT,m=5)
+                    b.rod([x-.019,y+.23,-.414],[x+.019,y+.23,-.414],.006,_BRONZE,m=5)
+        elif name in _CAFE:
+            h=.198+sizes[k]*.567
+            x=(-1)**k*step*.19
+            b.box([x,y+.025+h*.5,-.583],[.258,h,.111],rng.choice(_DYE),PAPER,rx(-.114))
+            b.box([x,y+.072,-.496],[.259,.084,.086],amber,WOOD)
+            if k==1 and name in ("PATISSERIE","珈琲と焼菓子"):
+                _tate_pastry(b,[-x,y+.025,-.512],i%2)
+            else:_window_coffee(b,[-x,y+.025,-.512],rng.choice((IVORY,"acc7c1","754b3d")),1.29)
+            _pottery(b,[0,y+.025,-.674],tones[k],h,.093,2)
+        else:
+            for s in TWO:
+                p=V(s*.195*step,y+.024,-.485+rng.uniform(-.097,.045))
+                h=.145+sizes[k+int(s>0)]*.573
+                rr=rng.uniform(.091,.145)
+                _pottery(b,p,tones[(k*2+int(s>0))%len(tones)],h,rr,(k+int(s>0))%2)
+                if name in ("生花","花と器"):
+                    for u in [-.071,0,.079]:
+                        tip=p+V(u,h+.157+rng.uniform(-.034,.022),u*.432)
+                        b.rod(p+Y*h*.784,tip,.005,"677a45",STEM,m=5)
+                        b.ellipsoid(tip,[.04,.033,.036],rng.choice(("eadbb3","ba6558","ddb6a0")),CLOTH,7,4)
+        b.box([-.031,y+.062,-.316],[.108,.077,.009],IVORY,PAPER,rx(-.071))
+
+
+def _tate_hardware(b,w,trim):
+    # Two scissor arms fold laterally under the sloped fabric. The head
+    # roller is forward of the sign box, the front bar behind the valance.
+    metal="adaba4"
+    span=w*.5-.335
+    b.rod([-span,2.829,.318],[span,2.829,.318],.068,trim,METAL,m=12,cap=True)
+    b.rod([-span,2.497,1.119],[span,2.497,1.119],.032,metal,METAL,m=9)
+    for c in np.linspace(-span+.061,span-.061,max(2,1+math.ceil((w-.61)/4.364))):
+        hand=1 if c<0 else -1
+        nodes=([c,2.768,.346],[c+hand*.509,2.567,.714],[c,2.46,1.11])
+        b.box([c,2.789,.261],[.141,.231,.192],trim,METAL)
+        for a,d in zip(nodes,nodes[1:]):
+            b.rod(a,d,.029,metal,METAL,m=7)
+        for x,y,z in nodes:
+            b.rod([x,y-.046,z],[x,y+.046,z],.043,trim,METAL,m=8,cap=True)
+        b.rod([c,2.401,1.12],[c,2.513,1.12],.018,metal,METAL,m=7)
+    b.box([0,2.301,1.202],[w-.311,.018,.007],"e2cdac",CANOPY)
+
+
+def _tate_portal(b,step,trim,bg):
+    # The threshold is flush with paving. The second frame and recessed
+    # tinted glazing make the sliding door read separately from display bays.
+    b.box([0,.018,-.381],[step,.044,.858],trim,GRANITE)
+    b.box([0,2.355,-.147],[step,.063,.169],trim,METAL)
+    b.box([0,.162,-.046],[step-.073,.22,.031],trim,METAL)
+    b.box([0,2.486,-.708],[step,.124,.415],bg,WOOD)
+    b.box([0,2.413,-.589],[step*.555,.032,.05],"ffe3ab",MILK)
+    for s in TWO:
+        x=s*step*.247
+        b.box([x,1.362,-.833],[step*.474,2.119,.071],"494347",WINDOW)
+        b.box([x,.274,-.809],[step*.474,.47,.077],bg,WOOD)
+        b.box([x,1.372,-.785],[step*.474,.056,.051],bg,WOOD)
+        b.rod([s*.117,.906,.081],[s*.117,1.369,.081],.017,"b8b0a4",METAL,m=8,cap=True)
+        for y in (.949,1.327):
+            b.box([s*.117,y,.023],[.039,.04,.117],trim,METAL)
+
+
+def _tate_return(b,w,hand,tall,trim):
+    # Short side streets expose the building returns. Fit timber-framed
+    # service doors, eaves, sash windows, downpipes and shuttered vents.
+    with b.at([hand*w*.5,0,-4.916],hand*pi/2):
+        board="80736b"
+        b.box([0,.173,-.01],[7.892,.56,.145],"968c82",PAVING)
+        b.box([0,3.773,.063],[7.893,.174,.226],trim,METAL)
+        b.box([0,tall,.011],[7.88,.172,.246],trim,METAL)
+        x0=hand*2.923
+        b.rod([x0,-.06,.128],[x0,tall,.128],.064,"b5aaa3",METAL,m=10,cap=True)
+        for y in np.arange(.39,tall,2.639):
+            b.box([x0,y,.076],[.163,.051,.243],trim,METAL)
+        door=-1.271*hand
+        b.box([door,1.133,.067],[1.191,2.404,.138],trim,METAL)
+        b.box([door,1.139,.139],[1.029,2.248,.035],board,METAL)
+        b.box([door,1.691,.161],[.699,.777,.021],"596063",WINDOW)
+        b.box([door+.314,.997,.197],[.185,.044,.082],IVORY,METAL)
+        b.box([door,2.622,.317],[1.784,.103,.677],trim,METAL,rx(.068))
+        b.box([door,2.524,.297],[.481,.089,.141],"ffe1b1",MILK)
+        b.box([hand*.391,1.547,.144],[.508,.717,.292],"b4aca2",METAL)
+        for y in [1.421,1.677]:
+            b.box([hand*.391,y,.301],[.337,.106,.037],"544e49",METAL)
+        x=1.491*hand
+        b.box([x,1.903,.093],[1.015,.741,.201],"5a554e",METAL)
+        for i in range(9):
+            b.box([x,1.61+i*.073,.184],[.937,.051,.108],"a09892",METAL,rx(.443))
+        for y in np.arange(5.739,tall-.848,3.163):
+            for x in (-2.041,.172,1.857):
+                b.box([x,y,.013],[1.274,1.503,.083],trim,METAL)
+                b.box([x,y,.061],[1.16,1.38,.018],"707983",WINDOW)
+                b.box([x,y,.082],[.038,1.389,.043],trim,METAL)
+                b.box([x,y-.735,.108],[1.367,.112,.216],board,PAVING)
+
+
+def _tate_rack(b,p,a):
+    # Front-wheel hoops within the original bicycle collision envelope.
+    with b.at(p,a):
+        zinc="929493"
+        for x in [.261,.805]:
+            b.box([x,.036,0],[.128,.057,.568],"676561",METAL)
+            for s in TWO:
+                b.rod([x,.061,s*.235],[x,.079,s*.235],.02,zinc,METAL,m=6,cap=True)
+        for s in TWO:
+            z=.077*s
+            b.tube([[.251,.063,z],[.293,.146,z],[.546,.308,z],[.683,.367,z],
+                    [.781,.372,z],[.815,.341,z],[.815,.06,z]],.018,zinc,METAL,m=8)
+        b.tube([[.806,.235,-.073],[.862,.235,-.058],[.879,.235,0],
+                [.862,.235,.058],[.806,.235,.073]],.014,zinc,METAL,m=8)
+        b.rod([.261,.061,-.214],[.261,.181,-.214],.019,zinc,METAL,m=8)
+        b.box([.261,.199,-.214],[.161,.128,.041],"485b61",METAL)
+        b.box([.261,.205,-.236],[.11,.042,.01],"e7d9bd",PLAIN)
+
+
+def _tate_casing(b,x,h,color):
+    # Leather pad, wound strap and crown aligned to the WING window dial.
+    with b.at([x,h,-.473]):
+        b.box([0,-.034,0],[.432,.076,.398],color,WASHI,bevel=.021)
+        b.box([0,.009,0],[.411,.027,.367],_BRONZE,BRASS)
+        b.tube([[0,.018,.109],[0,.039,.167],[0,.147,.167],[0,.223,.129],
+                [0,.227,.039],[0,.179,-.021],[0,.035,-.021]],.053,"6b5041",URUSHI,m=10)
+        b.box([0,.123,.171],[.092,.234,.042],"745448",CLOTH)
+        b.rod([.093,.107,.199],[.116,.107,.199],.014,_BRONZE,BRASS,m=10,cap=True)
+        for s in TWO:
+            for y in [.035,.157]:
+                b.box([s*.041,y,.191],[.009,.034,.026],_BRONZE,BRASS)
+        b.box([.142,.039,.129],[.089,.041,.008],IVORY,PAPER,rx(-.332))
+
+
+def shopwindow(b,w,j,returns=()):
     wall=choose(["dbd0bc","c1b4ac","dacdb9","b2a79c","ab9991","b99873","aaa49d","e8e2da","f3efdf"])
     trim=choose(["4b3b38","5e5151","2f292c","e9e5da","aaa49b"])
     color=choose(["613334","443644","545e68","604139","33292b","1e353a","595262"])
@@ -554,6 +970,7 @@ def shopwindow(b,w,j):
     if w>14:n=choose([4,6,7])
     h=4.257+3.163*(n-1);th=.209
     depth=U(8.34,13.89)
+    for hand in returns:_tate_return(b,w,hand,h,trim)
     b.box([0,h*.5-.01,-.941-depth*.5],[w,h+.22,depth],wall,choose([SLATE,SLATE,PAVING,BRICK]))
     b.box([0,h/2+2.005,-.545],[w,h-3.732,.883],wall,SLATE)
     b.box([0,h,-.072],[w,.179,.412],trim,METAL)
@@ -575,6 +992,10 @@ def shopwindow(b,w,j):
     for s in TWO:
         b.box([s*(w/2-.115),2.067,-.344],[.228,4.18,1.267],wall,PAVING)
     d=U(1.174,2.316)
+    # Keep the lamp heads clear of the eaves at the actual pole stations.
+    side=1 if b.origin[0]>0 else -1
+    stations=[-260.715+i*12.741+side*2.344+1.946 for i in range(0,34,3)]
+    if min(abs(z-b.origin[2]) for z in stations)<w*.5+.337:d=min(1.412,d)
     if j=="shutter":
         b.box([0,1.577,-.052],[w-.526,3.154,.097],"d4cdc6",METAL)
         for y in np.arange(.083,3.152,.061):
@@ -590,12 +1011,16 @@ def shopwindow(b,w,j):
     if j%5==1:
         w2=.577
         x=w*.354
+        for y0 in (4.162,5.719):
+            b.box([x,y0,.527],[.097,.078,1.321],trim,METAL)
+            b.rod([x,y0,.938],[x,y0+.293,-.089],.022,trim,METAL,m=7)
         with b.at([x,4.843,1.436],pi/2):
             b.box([0,0,0],[w2,2.482,.218],color,WOOD)
             for s in TWO:
                 b.label([0,0,s*.123],.291,1.873,name,IVORY,s*pi/2-pi/2,vertical=True,glow=True)
     if j%4==2:
         roofc=choose(["674339","725241","772e32","315457","464453","8d5d58"])
+        _tate_hardware(b,w,trim)
         b.box([0,2.731,.607],[w-.311,.069,1.177],roofc,CANOPY,rx(.347))
         b.box([0,2.417,1.173],[w-.297,.259,.054],roofc,CANOPY)
         for a in np.arange(-w*.5+.395,w*.5-.293,.485):
@@ -607,29 +1032,15 @@ def shopwindow(b,w,j):
         b.box([x-step*.5,1.364,-.119],[.079,2.754,.179],trim,METAL)
         bg=choose(["ab8368","79654f","605247","653e33","c4986a"])
         b.box([x,1.389,-.931],[step,2.755,.056],bg,WOOD)
-        b.box([x,.171,-.413],[step,.371,.899],trim,WOOD)
-        if i==cells//2:
-            for a in [-1,1]:
-                b.box([x+a*.12,1.137,.038],[.021,.474,.078],"a5a39e",METAL)
-            b.box([x,1.431,-.06],[.042,2.835,.09],trim,METAL)
-        else:
-            if j%3==1:
-                b.rod([x-step*.462,2.059,-.516],[x+step*.462,2.059,-.516],.023,trim)
-                for k in range(4):
-                    x0=x+(k-1.5)*step*.213
-                    col1=choose(["e8e0d5","936558","6c9290","6b5c70","888785","c29a61"])
-                    b.rod([x0,2.08,-.51],[x0,1.892,-.51],.01,"493a2c")
-                    b.box([x0,1.507,-.503],[.084,.811,.506],col1,CLOTH,.343)
-                    b.box([x0+.065,1.612,-.472],[.076,.527,.592],col1,CLOTH,.343)
+        with b.at([x,0,0]):
+            if i==cells//2:
+                _tate_portal(b,step,trim,bg)
+                b.box([0,1.431,-.06],[.042,2.835,.09],trim,METAL)
             else:
-                for y in [.783,1.31,1.831]:
-                    b.box([x,y,-.574],[step,.049,.538],trim,WOOD)
-                    for a in [-.274,0,.311]:
-                        t=U(.101,.356)
-                        c1=choose(["583d32","423233","7b3a3d","ffd9a2","456674","b46d35","7c816d"])
-                        b.box([x+a*step,y+t*.5,-.555],[step*.211,t,.216],c1,WOOD)
-                        b.box([x+a*step,y+t*.581,-.445],[step*.159,.034,.014],IVORY,PAPER)
-        b.box([x,2.707,-.451],[.19,.071,.186],"ffe5ad",MILK)
+                b.box([0,.171,-.413],[step,.371,.899],trim,WOOD)
+                _shop_display(b,step,i,j,name,trim,i+j)
+        b.box([x,2.742,-.494],[step,.101,.881],trim,METAL)
+        b.box([x,2.69,-.451],[.19,.071,.186],"ffe5ad",MILK)
         facing(b,[x,1.414,-.046],step-.024,2.74,"bad7dd")
         if not i:b.box([x,3.632,d*.744],[.176,.061,.182],"ffe4bd",MILK)
     if j==777:
@@ -652,6 +1063,206 @@ def shopwindow(b,w,j):
     if j%8==0:
         sprig(b,[w*.349,0,.613],1.12)
         b.barrier(w*.349,.613,.651,.631)
+
+
+def _tate_posy(b,p,seed):
+    """Layered, folded evergreen foliage with small azalea-like flower heads.
+    Use solid petals here. The foliage atlas is reserved for broad canopies."""
+    rng=random.Random(3307+seed)
+    petals=rng.choice((("ce605c","efd2ba"),("ab4d64","efb496"),("ec9956","fff1c2"),
+                       ("a97ca5","f2e1d3"),("cd6465","e4b796")))
+    with b.at(p):
+        for i in range(56):
+            az=i*2.39996+rng.uniform(-.17,.17)
+            d=V(sin(az),0,cos(az))
+            n=np.cross(Y,d)
+            rise=rng.uniform(.139,.287) if i>33 else rng.uniform(-.134,.146)
+            radius=rng.uniform(.12,.194) if i>33 else rng.uniform(.224,.329)
+            width=rng.uniform(.032,.081)
+            rows=[]
+            for t,f in ((0,.032),(.473,.851),(.726,1.),(1,.042)):
+                mid=d*(.055+t*(radius-.055))+Y*(t*rise+sin(t*pi)*(.157-.317*rise))
+                v=n*width*f
+                rows.append([mid-v,mid-Y*.019*f,mid+v])
+            b.grid(rows,C(rng.choice(("536541","617737","93a34f","416344","707d38")))*rng.uniform(.87,1.07),
+                   STEM,extra=.023)
+        for i in range(9):
+            angle=i*2.39996+rng.uniform(-.236,.248)
+            d=V(sin(angle),0,cos(angle))
+            radius=rng.uniform(.039,.068)
+            span=rng.uniform(.076,.236)
+            c=rng.choice(petals)
+            head=d*span+Y*rng.uniform(.224,.301)
+            b.rod(d*.036,head,.004,"597442",STEM,m=5,extra=.019)
+            with b.at(head,rot(angle)@rx(.236+4.13*span)):
+                for j in range(5):
+                    v=V(sin(tau*j/5),0,cos(tau*j/5))*radius
+                    u=np.cross(Y,v)*.477
+                    b.grid([[v*f-.56*u*w+Y*h,v*f+Y*(h-.009*w),v*f+.56*u*w+Y*h]
+                            for f,w,h in ((.018,.11,0),(.618,1,.009),(.897,1.337,.024),(1.071,.598,.018))],
+                           C(c)*rng.uniform(.916,1.052),FRUIT)
+                b.ellipsoid([0,.008,0],[.016,.011,.016],"ebb749",FRUIT,6,3)
+
+
+def _tate_planter(b,x,z,seed):
+    with b.at([x,0,z]):
+        b.box([0,.265,0],[.581,.527,.594],"ada99e",GRANITE,bevel=.027)
+        b.box([0,.535,0],[.54,.035,.543],"473830",GRAVEL)
+        for s in TWO:
+            b.box([s*.266,.548,0],[.049,.073,.592],"d8d1bf",PAVING)
+            b.box([0,.548,s*.269],[.486,.073,.054],"d8d1bf",PAVING)
+        _tate_posy(b,[0,.552,0],seed)
+
+
+def _tate_lamp(b,x,z,seed):
+    ink="5a504b";gold="a37c50"
+    with b.at([x,0,z],pi if x>0 else 0):
+        b.lathe(O,[(0,.178),(.053,.181),(.078,.127),(.343,.102),(.396,.067)],ink,METAL,m=16)
+        b.lathe(O,[(3.47,.069),(3.505,.087),(3.561,.087),(3.583,.069)],gold,BRASS,m=12)
+        b.lathe(O,[(4.422,.211),(4.459,.209),(4.523,.075),(4.603,.023),(4.619,.004)],ink,METAL,m=14)
+        for k in range(4):
+            d=V(sin(k*pi/2),0,cos(k*pi/2))
+            b.tube([d*r+Y*y for y,r in ((4.193,.121),(4.311,.257),(4.434,.271),(4.491,.141))],
+                   .011,gold,BRASS,m=6)
+        b.tube([[.046,3.52,0],[.221,3.691,0],[.43,3.721,0],[.533,3.651,0],
+                [.529,3.558,0],[.486,3.521,0]],.023,ink,METAL,m=9)
+        b.rod([.057,3.339,0],[.37,3.689,0],.014,gold,METAL,m=7)
+        with b.at([.507,2.816,0]):
+            b.lathe(O,[(-.231,.001),(-.218,.109),(-.129,.186),(-.011,.231),(.013,.235),(.031,.224)],
+                    "9b6345",GLAZE,m=18)
+            b.rod([0,.013,0],[0,.027,0],.226,"544238",GRAVEL,m=16,cap=True)
+            b.ring([0,-.017,0],.232,.011,ink,METAL,18,6)
+            for i in range(3):
+                d=V(cos(i*tau/3),0,sin(i*tau/3))
+                b.rod(d*.234-Y*.01,[0,.719,0],.006,ink,METAL,m=6)
+            _tate_posy(b,[0,.027,0],seed)
+        if seed%2:
+            # Warm fabric pennants on the side away from the flower basket.
+            for y in (2.293,3.337):
+                b.rod([-.045,y,0],[-.491,y,0],.014,ink,METAL,m=7,cap=True)
+            x=np.linspace(-.471,-.093,9)
+            y=np.linspace(2.293,3.337,9)
+            tx,ty=np.meshgrid(x,y)
+            tz=np.sin((ty-2.293)*pi/1.044)*(.036*np.sin(27*tx+3*ty)+.017)
+            b.grid(np.stack([tx,ty,tz],2),"ba532f",CLOTH)
+            for h in (2.395,2.431,3.205,3.241):
+                row=np.sin((h-2.293)*pi/1.044)*(.036*np.sin(27*x+3*h)+.017)
+                for s in TWO:
+                    b.tube(np.stack([x,x*0+h,row+.002*s],1),.006,"edc078",CLOTH,m=5)
+
+
+def _tate_drain(b,x,z):
+    with b.at([x,0,z]):
+        b.box([0,.001,0],[.275,.013,.947],"615f5a",GRANITE)
+        b.box([0,.009,0],[.226,.006,.871],"393936",METAL)
+        for s in TWO:
+            b.box([s*.112,.013,0],[.015,.011,.898],"85807a",METAL)
+        for v in np.linspace(-.426,.426,21):
+            b.box([0,.013,v],[.219,.011,.018],"78746f",METAL)
+
+
+def _tate_manhole(b,x,z):
+    with b.at([x,0,z]):
+        b.rod([0,-.011,0],[0,.002,0],.344,"625d57",METAL,m=36,cap=True)
+        b.rod([0,.001,0],[0,.006,0],.301,"534f4b",METAL,m=36,cap=True)
+        for r in (.093,.291,.32):
+            b.ring([0,.008,0],r,.005,"837e74",METAL,32,5)
+        for i in range(20):
+            with b.at(O,i*pi/10):
+                b.box([0,.009,.189],[.012,.007,.177],"79736e",METAL)
+                if i%2:b.box([.013,.009,.145],[.011,.007,.047],"79736e",METAL,rot(.593))
+        for s in TWO:b.box([s*.162,.014,0],[.051,.004,.028],"312f2d",METAL)
+
+
+def _tate_ends(b):
+    """Views beyond the walk limits. The bend, cross streets and footprint
+    come from area_tatemachi. Heights and cladding are visual estimates from
+    the Katamachi approach and the Shintatemachi crossing, not surveyed."""
+    for z in (-269.712,169.56):
+        bed(b,0,z,9.754,7.367,"898480",SLATE,-.028)
+    roads=[((-2.096,-266.907),(-17.49,-275.45),6.216),
+           ((-17.49,-275.45),(-43.44,-301.17),7.537),
+           ((-17.49,-275.45),(5.15,-301.88),8.146),
+           ((1.2,164.83),(.13,175.55),6.44),((.13,175.55),(-4.57,196.48),6.144)]
+    surface=unary_union([LineString([a,d]).buffer(w*.5,cap_style=2,join_style=2)
+                         for a,d,w in roads])
+    b.polygon(surface,-.038,"878483",SLATE)
+    # Recover the northern footprint that intersects the street cutout.
+    # Its southern tip already belongs to the walkable shop row.
+    lot=next((Polygon(v) for _,v in geography("area_tatemachi")["buildings"]
+              if Polygon(v).distance(Point(-4.38,-273.27))<.023),None)
+    if lot is not None:
+        p=lot.intersection(rect(-24,-310,26.98,-273.816)).buffer(-3.274).buffer(3.274,quad_segs=8)
+        b.slab(p,-.194,12.418,"d3c9bc",BRICK)
+        edge=list(p.exterior.coords)
+        if p.exterior.is_ccw:edge.reverse()
+        for a,d in zip(edge,edge[1:]):
+            center=(A(a)+A(d))*.5
+            if center[1]<-284 or center[0]>19:continue
+            dx,dz=A(d)-A(a)
+            length=math.hypot(dx,dz)
+            if length<.051:continue
+            with b.at([center[0],0,center[1]],-atan2(dz,dx)):
+                for y,h,offset,c,k in ((.205,.503,.121,"514943",STONE),
+                                        (3.668,.241,.196,"554943",METAL),
+                                        (7.226,.336,.311,"996e58",METAL),
+                                        (7.238,.129,.341,"447572",METAL),
+                                        (12.273,.352,.139,"605b56",METAL)):
+                    b.box([0,y,offset*.5],[length+.043,h,offset],c,k)
+                for y,h in ((5.36,3.163),(9.817,4.526)):
+                    b.box([0,y,.039],[length+.02,h,.089],"697d83" if y<7 else "708793",WINDOW)
+                    n=max(1,round(length/1.593))
+                    for k in range(n):
+                        b.box([length*(k/n-.5),y,.094],[.053,h,.084],"c7c4b8",METAL)
+                    b.box([0,y+h*.281,.091],[length+.041,.043,.075],"b7b2a8",METAL)
+                n=max(1,round(length/3.572))
+                if length<1.4:
+                    b.box([0,1.843,.052],[length+.024,2.942,.11],"e0d5c0",BRICK)
+                    continue
+                step=length/n
+                for i in range(n):
+                    x=((i+.5)/n-.5)*length
+                    b.box([x,1.736,.027],[step*.734,2.958,.138],"383737",METAL)
+                    b.box([x,1.706,.109],[step*.681,2.769,.036],"657377",WINDOW)
+                    b.box([x,.647,.136],[step*.698,.123,.071],"50504f",METAL)
+                    b.box([x,1.651,.133],[.058,2.917,.099],"4c4b47",METAL)
+                    b.box([x,3.051,.384],[step*.789,.125,.828],"434247",CANOPY,rx(.423))
+                    b.box([x,2.801,.72],[step*.784,.211,.093],"36353b",CANOPY)
+                    for s in TWO:
+                        b.rod([x+s*step*.347,2.44,.079],[x+s*step*.347,2.873,.69],
+                              .024,"414141",METAL,m=6)
+                    b.box([x-step*.446,2.574,.177],[.144,.376,.181],"50493d",METAL)
+                    b.box([x-step*.446,2.582,.266],[.106,.294,.078],"ffe6b6",MILK)
+    # North-facing wooden shopfront on the far side of the southern junction.
+    # Keep the existing GSI volume and model the visible wall only.
+    a,d=A([28.64,185.29]),A([4.96,180.27])
+    mid=(a+d)*.5
+    w=math.dist(a,d)
+    with b.at([mid[0],0,mid[1]],-atan2(d[1]-a[1],d[0]-a[0])):
+        b.box([0,2.531,.329],[w,5.314,1.103],"d9d3bf",PAVING)
+        for y in (2.792,5.322):
+            b.box([0,y,1.304],[w+.142,.159,1.611],"514d49",ROOF,rx(.227))
+            b.rod([-w*.501,y-.18,2.066],[w*.501,y-.18,2.066],.094,"4b4646",METAL,m=9)
+            for x in np.arange(-w*.49,w*.491,.438):
+                b.rod([x,y+.232,.627],[x,y-.098,2.042],.049,"5e5a54",ROOF,m=6)
+                b.box([x,y-.355,1.373],[.069,.193,1.037],"654834",WOOD)
+        for i in range(9):
+            x=(((i+.5)/9)-.5)*w
+            b.box([x-w/18,2.611,.909],[.146,5.308,.185],"664a36",WOOD)
+            b.box([x,1.32,.916],[w/9-.147,1.977,.113],"514b41",WINDOW)
+            b.box([x,3.976,.915],[w/9-.706,1.332,.113],"5a554f",WINDOW)
+            for j in range(9):
+                b.box([x+(j-4)*.19,3.992,.993],[.037,1.406,.094],"7a593f",WOOD)
+            for j in range(4):
+                b.box([x+(j-1.5)*.552,1.309,.996],[.046,2.121,.074],"826449",WOOD)
+    # Sidewalk poles and the gutter outlets in the oblique approaches.
+    for sign,x,z in ((-1,-5.784,-271.977),(1,4.119,175.221),(-1,-7.45,176.36)):
+        with b.at([x,0,z]):
+            b.rod([0,-.14,0],[0,5.831,0],.099,"696661",METAL,s=.057,m=12,cap=True)
+            b.rod([0,5.659,0],[-sign*1.76,5.719,0],.056,"635f5c",METAL,m=9)
+            b.box([-sign*1.683,5.681,0],[.628,.136,.386],"554f4a",METAL)
+            b.box([-sign*1.683,5.61,0],[.546,.086,.331],"fff3cc",MILK)
+            for y in (.632,.714,5.061):b.rod([0,y,0],[0,y+.041,0],.104,"ddd3bd",METAL,m=10)
 
 
 def tatemachi():
@@ -685,11 +1296,12 @@ def tatemachi():
                 z=(z1+z2)*.5
                 x=(4.812+U(.011,.153))*side
                 w=z2-z1-.018
+                returns=([-side] if j==0 else [])+([side] if j==len(row)-2 else [])
                 with b.at([x,0,z],-side*pi/2):
                     if k==0 and side>0 and j==1:
                         shopwindow(b,w,"shutter")
                     elif k==0 and side>0 and j==2:boutique(b,w)
-                    else:shopwindow(b,w,777 if w>21 else int(U(1,361)))
+                    else:shopwindow(b,w,777 if w>21 else int(U(1,361)),returns)
                 b.roof(x-side*.823,z,1.942,w)
         for x0 in [2.941,3.104,3.338]:
             b.box([x0*side,.003,-50],[.054,.007,429.829],"ad9180",SLATE)
@@ -697,6 +1309,7 @@ def tatemachi():
         for i,z in enumerate(zs):
             if min(abs(z-v) for v,w in cuts)<4.347 or (-259<z<-240 and side>0):continue
             x=side*3.116
+            _tate_drain(b,side*2.589,z+3.073)
             bed(b,x,z,1.222,1.473,"58594b",METAL,.014)
             for j in np.arange(-.524,.56,.078):
                 b.box([x+j,.014,z],[.039,.029,1.397],"746f64",METAL)
@@ -704,16 +1317,22 @@ def tatemachi():
             bush_tree(b,[x,-.072,z],U(5.728,7.969),w=U(1.261,1.881),kind=LEAF,quality=.836,bend=.153)
             if i%4==2:
                 for a in TWO:
-                    b.box([x,.265,z+a*1.098],[.581,.527,.594],"9d9b94",GRANITE,bevel=.027)
+                    _tate_planter(b,x,z+a*1.098,300+13*i+int(a+side*4))
                     b.barrier(x,z+a*1.098,.794,.799)
-            if i%5==0:bicycle(b,[x,0,z-3.424],side*pi*.477,choose(["7c4833","414456","99836b","b6c1b8"]),i%2==0)
+            if i%5==0:
+                p=[x,0,z-3.424]
+                bicycle(b,p,side*pi*.477,choose(["7c4833","414456","99836b","b6c1b8"]),i%2==0)
+                _tate_rack(b,p,side*pi*.477)
             if i%3==0:
                 y=4.211
+                _tate_lamp(b,x,z+1.946,i+int(side*6))
                 b.rod([x,.017,z+1.946],[x,y,z+1.946],.061,"615b55",m=12)
                 b.rod([x,y-.211,z+1.946],[x,y+.041,z+1.946],.187,"483e3e",s=.111,m=12)
                 b.ellipsoid([x,y+.204,z+1.946],[.264,.276,.264],"ffe2aa",LIT,14,8)
                 b.barrier(x,z+1.946,.526,.532)
                 b.light([x,y-.177,z+1.946],6.927,"ffe8ad",1.251)
+    for i,z in enumerate(np.arange(-244.466,157,25.481)):
+        _tate_manhole(b,.973 if i%2 else -1.142,z)
     for s in TWO:
         z=-261.126 if s==-1 else 160.232
         for i in [-4.157,-2.645,-1.293,1.336,2.755,4.158]:
@@ -727,6 +1346,7 @@ def tatemachi():
             b.box([0,3.885,0],[.839,2.732,.192],"4a3a35",SLATE)
             b.label([0,3.885,.104],.541,2.212,"竪町通り",IVORY,vertical=True,glow=True)
             b.barrier(0,0,.747,.694)
+    _tate_ends(b)
     backdrop(b,"area_tatemachi",rect(-15.089,-266.696,14.818,165.844),301)
     points(b,wing=[-2.096,-251.237,-2.013,.196,0],watch=[1.57,-250.753,-1.599,.705,0],
            avenue=[.465,-256.491,-3.097,.051,0],belsel=[-2.367,6.411,-2.129,.461,0],

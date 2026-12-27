@@ -7,7 +7,7 @@ from craft import *
 from trees import *
 from urban import *
 
-b = World("omicho", "近江町市場", [-2.425, 0.138, -pi * 0.5, 0.072, 0], "day", 410)
+b = World("omicho", "近江町市場", [-2.425, 0.138, -pi * 0.5, 0.072, 0], "day", 410, remove_inside=True)
 m = b.metadata
 m.update(
     fov=49,
@@ -993,14 +993,15 @@ ippuku()
 
 # The ice beds, seafood and vegetable displays use the same geometry in free camera and walking mode.
 def fish(p, length, kind, a, hero=False):
-    with b.at(p, rot(a)):
+    thick = length * (0.167 if kind == 0 else 0.117)
+    # Seat the belly in the bed even for the slender horse mackerel.
+    with b.at(A(p) + Y * (.636 * thick), rot(a)):
         deep, silv, belly, fins = [
             ("a84132", "ee9781", "f9ceac", "d6684c"),
             ("21364e", "94a8af", "e8e0cf", "717f89"),
             ("626145", "b5aa6b", "f0dbad", "d29b36"),
             ("5a6481", "8887a1", "e5d3bc", "7f6d79"),
         ][kind]
-        thick = length * (0.167 if kind == 0 else 0.117)
         t, u = np.meshgrid(
             np.linspace(0, tau, 17 if hero else 11),
             A([0, 0.047, 0.119, 0.172, 0.22, 0.31, 0.433, 0.571, 0.693, 0.749, 0.812, 0.841]),
@@ -1008,7 +1009,7 @@ def fish(p, length, kind, a, hero=False):
         w = np.interp(
             u,
             [0, 0.067, 0.16, 0.25, 0.399, 0.546, 0.715, 0.804, 0.841],
-            [0.059, 0.515, 0.872, 0.996, 0.99, 0.829, 0.349, 0.127, 0.126],
+            [0, 0.515, 0.872, 0.996, 0.99, 0.829, 0.349, 0.127, 0],
         )
         y0 = thick * 0.607
         q = np.stack(
@@ -1115,7 +1116,7 @@ def smoothstep1(x):
 
 
 def crab(p, a, s):
-    with b.at(p, a):
+    with b.at(A(p) + Y * (.031 * s), a):
         body = choose(["c43b24", "ac4834", "ce5031"])
         b.ellipsoid(O, V(0.081, 0.032, 0.058) * s, body, FOOD, 19, 11, irreg=0.096)
         for j in [-1, 1]:
@@ -1154,59 +1155,150 @@ def crab(p, a, s):
 
 def shell(p, s, a):
     with b.at(p, a):
-        u, v = np.meshgrid(np.linspace(-1.287, 1.287, 29), np.linspace(0.06, 1, 6))
-        w = v * (1 - 0.211 * u * u)
-        q = np.stack(
-            (
-                w * np.sin(u),
-                0.312 * np.sin(v * pi) * (1.0 - 0.42 * u * u) + 0.026 * np.cos(u * 29),
-                w * np.cos(u) - 0.34,
-            ),
-            -1,
-        )
-        b.grid(q * s, C(choose(["d6ac85", "a5876b", "c2ac91", "bb9c7a"]), U(0.8, 1.127)), FOOD)
+        # Alternating radial ribs, ochre bands and a scalloped outer lip.
+        u, v = np.meshgrid(np.linspace(-1.287, 1.287, 33), [0, .21, .55, .83, 1])
+        ribs = np.cos(u*(16*pi/1.287))
+        radial = v*(1-.211*u*u)*(.986+.014*ribs)
+        crown = .308*np.sin(v*pi)*(1-.41*u*u)
+        q = np.stack((radial*np.sin(u), crown+.045*v*ribs, radial*np.cos(u)-.34), -1)
+        c = C(choose(["ce9c77", "a47b59", "bb9974", "d49465"]), U(.83, 1.13))
+        bands = (.78+.18*ribs+.17*v+.22*np.cos(v*14.5+.52*u+a))[:, :, None]
+        tints = c*bands + C("ffe1b2")*(.064+.29*v**7)[:, :, None]
+        b.grid(q*s, tints.reshape(-1, 3), FOOD)
 
 
 def squid(p, s, a=0):
-    with b.at(p, a):
-        with b.at(O, rx(-pi * 0.5)):
-            b.lathe(
-                O,
-                A([(-0.151, 0.021), (-0.061, 0.048), (0.069, 0.049), (0.176, 0.026), (0.195, 0)]) * s,
-                "edc3b8",
-                GLAZE,
-                12,
-                scale=(1, 0.6),
-            )
+    with b.at(A(p)+Y*(.0262*s), a):
+        # Transverse colour bands on the mantle, a smaller eye recessed in
+        # the silver ring and curved arms lying on the same ice as the body.
+        u, v = np.meshgrid(np.linspace(0, tau, 17), [0, .04, .11, .28, .62, .87, .98, 1])
+        width = np.interp(v, [0, .04, .11, .28, .62, .87, .98, 1],
+                         [.017, .029, .037, .046, .049, .035, .016, 0])
+        z = .148 - v*.345
+        q = np.stack([width*np.cos(u), width*.572*np.sin(u), z], axis=-1)
+        band = np.clip(.46+.32*np.cos(u*2)+.082*np.sin(18*v+29*a)+.46*v**4, 0, 1)
+        b.grid(q*s, col("ffe3cb", "cc8273", band.reshape(-1, 1)), GLAZE, smoothx=True)
         for i in [-1, 1]:
             b.ellipsoid(
-                V(0.034 * i, 0.012, -0.136) * s, V(0.025, 0.008, 0.059) * s, "dcac99", FOOD, 8, 6, rot(i * 0.611)
+                V(.034*i, .002, -.139)*s, V(.025, .008, .059)*s, "db9f90", FOOD, 9, 5, rot(i*.611)
             )
-            b.ellipsoid(V(0.024 * i, 0.017, 0.109) * s, V(0.011, 0.008, 0.011) * s, black, GLAZE, 8, 6)
+            eye = V(.030*i, .012, .109)*s
+            b.ellipsoid(eye, V(.011, .009, .012)*s, "c7b69d", GLAZE, 9, 5)
+            b.ellipsoid(eye+V(.003*i, .006, 0)*s, V(.006, .005, .006)*s, "423238", GLAZE, 8, 4)
         for j in range(7):
-            b.tube(
-                A(
-                    [
-                        [(j - 3) * 0.007, 0, 0.12],
-                        [(j - 3) * 0.014, 0.009, 0.173],
-                        [(j - 3) * 0.017, -0.008, U(0.21, 0.266)],
-                    ]
-                )
-                * s,
-                A([0.009, 0.006, 0.002]) * s,
-                "d29a85",
-                FOOD,
-                5,
-            )
+            reach = U(.21, .25)
+            bend = sin(j*2.92+a*11)
+            b.tube(A([
+                [(j-3)*.006, 0, .122],
+                [(j-3)*.010+.005*bend, .003, .156],
+                [(j-3)*.014+.008*bend, -.012, .184],
+                [(j-3)*.015, -.023, reach-.016],
+                [(j-3)*.014-.009*bend, -.024, reach],
+            ])*s, A([.008, .006, .0048, .0031, .0014])*s,
+                   "e4b19a" if j%2 else "d69681", FOOD, 6)
 
 
-def produce(p, kind, r):
-    with b.at(p, U(-1, 1)):
-        flesh = ["ea962b", "b92620", "6b9633", "c3c42f", "eac156", "bd4c42", "564e69"][kind]
-        b.ellipsoid(O, V(0.99, 0.91, 1.0) * r, C(flesh, U(0.817, 1.159)), FRUIT, 10, 7, irreg=0.051)
-        b.rod([0, r * 0.71, 0], [r * 0.081, r * 1.115, 0], 0.003, "736537", WOOD, m=6)
-        if rnd() < 0.46:
-            b.ellipsoid([0.49 * r, 0.94 * r, 0], V(0.444, 0.04, 0.231) * r, "4b7b29", FOOD, 8, 4, rz(0.313))
+def produce(p, kind, r, supports=None):
+    # Four draws per fruit, as before. Shape, skin and leaf fold depend on them.
+    yaw = U(-1, 1)
+    tone = U(.88, 1.095)
+    phase = U(-8, 8)
+    leaf = rnd() < .46
+    # Mandarin, apple, Kaga vegetables, yuzu, Asian pear, peach and small aubergine.
+    skin, blush, height, taper, hollow = [
+        ("f18b17", "ffd350", .79, .03, .086),
+        ("b7241e", "ffba5e", .96, .115, .208),
+        ("567427", "b1c150", .84, -.02, .076),
+        ("d1c124", "f9e963", .89, -.021, .129),
+        ("bc883a", "f5da78", .97, -.054, .137),
+        ("ed917a", "ffe0a2", .95, .064, .106),
+        ("392142", "80557f", 1.36, -.245, .012),
+    ][kind]
+    r = min(.0479, r) * (1 + .029*sin(phase))
+    rx0 = r * (.815 if kind == 6 else .99)
+    ry0 = r * height * (1 + .058*cos(phase*1.4))
+    x, y, z = p
+    x += .0018*sin(phase*1.5)
+    z += .0032*math.cos(phase)
+    if supports:
+        # The upper course rests in the pockets of the bottom course.
+        seat = max(y0 + (ry0+sy)*sqrt(max(0, 1-((x-x0)**2+(z-z0)**2)/(rx0+sx)**2))
+                   for x0, y0, z0, sx, sy in supports)
+        y = seat - .001
+    else:
+        y = .0196 + ry0
+    with b.at([x, y, z], yaw*pi):
+        u, v = np.meshgrid(np.linspace(0, tau, 11), np.linspace(-pi/2, pi/2, 8))
+        h = np.sin(v)
+        ridge = np.cos(u*4 + phase)
+        width = rx0*np.cos(v)*(1+taper*h+.026*ridge*np.cos(v))
+        py = ry0*(h-hollow*np.maximum(h, 0)**13)
+        if kind == 5:  # Peach suture.
+            width *= 1-.093*np.maximum(np.cos(u), 0)**16
+        px = width*np.cos(u)
+        pz = width*np.sin(u)+(.13*rx0*h*h if kind == 6 else 0)
+        pts = np.stack([px, py, pz], axis=-1)
+        normals = normal_grid(pts)
+        normals[:, 0] = normals[:, -1] = norm(normals[:, 0]+normals[:, -1])
+        normals[0], normals[-1] = -Y, Y
+        light = np.clip(.28+.14*h+.27*np.cos(u+phase)*np.cos(v)+.029*ridge, .015, .82)
+        rgb = col(skin, blush, light.reshape(-1, 1))*tone
+        b.grid(pts, rgb, FRUIT, n=normals)
+        crown = ry0*(1-hollow)
+        start = V(0, crown-.004, .13*rx0 if kind == 6 else 0)
+        stem = start+V(.005*sin(phase), .013+.003*cos(phase), .003)
+        b.rod(start, stem, .0024, "6b5431", WOOD, .00145, m=6)
+        if leaf:
+            # A folded blade with a raised centre vein, joined to the stalk.
+            axis = np.linspace(0, 1, 6)
+            spine = ((start+stem)*.5 + axis[:, None]*[.041, .012, 0]
+                     + (.008*np.sin(axis*pi))[:, None]*[0, 1, .43])
+            span = np.sin(axis*pi)**.89
+            reach = span[:, None]*[0, .004*yaw, .011]
+            edge = span[:, None]*Y*.003
+            b.grid(np.stack([spine-reach-edge, spine, spine+reach-edge], axis=0),
+                   "567d37" if yaw > 0 else "779035", FOOD,
+                   shade=np.repeat([.84, 1.12, .91], len(axis)))
+    return (x, y, z, rx0, ry0)
+
+
+def ice_chips(count, kind):
+    """A fractured surface, with bases buried in the 31.5 mm ice bed."""
+    # Each piece has a pentagonal footprint and a broken, tilted top edge.
+    # Keep the original random stream, including the two orientation draws.
+    shards, colors = [], []
+    for _ in range(count):
+        x, z = U(-.283, .287), U(-.224, .223)
+        height = .028 + U(-.005, .01)
+        sx, sy, sz = U(.011, .034), U(.009, .021), U(.014, .026)
+        color = choose(["eee7dd", "b4dce3", "e1e7ec", "cedadb"])
+        slope, tilt, phase = rnd(), rnd(), U(-8, 8)
+        high = max(.038, height + sy)
+        if kind in (5, 7):
+            high = .034 + slope*.003
+        base = .024
+        # XZ winds counterclockwise when viewed from underneath.
+        # The low rim lies inside the continuous supporting ice surface.
+        p = A([
+            [-.96, base, -.42], [.19, base, -.89], [.99, base, -.11],
+            [.42, base, .92], [-.79, base, .63],
+            [-.48, high, -.32+slope*.46],
+            [.53, high-(.001+tilt*.005), -.11],
+            [.12, high-.0014-slope*.004, .48],
+        ])
+        p *= [sx, 1, sz]
+        p = p @ rot(phase).T
+        p[:, 0] = np.clip(p[:, 0]+x, -.293, .293)
+        p[:, 2] = np.clip(p[:, 2]+z, -.236, .236)
+        shards.append(p)
+        colors.append(C(color))
+    faces = A([[0, 5, 1], [1, 5, 6], [1, 6, 2], [2, 6, 3], [3, 6, 7],
+               [3, 7, 4], [4, 7, 5], [4, 5, 0], [5, 7, 6]])
+    p = A(shards)
+    f = (np.arange(count)[:, None, None]*8 + faces).reshape(-1, 3)
+    # Preserve soft ambient shading on the sides. The tilted facets catch
+    # grazing skylight from either direction along the arcade.
+    b.add(p, f, np.repeat(A(colors), 8, axis=0), ICE, uv=p[:, :, [0, 2]])
 
 
 def bed(p, kind, hero):
@@ -1219,23 +1311,12 @@ def bed(p, kind, hero):
             b.box([0, -0.019, s * 0.263], [0.619, 0.169, 0.023], c, bevel=0.005)
         if not produceBox:
             b.box([0, 0.007, 0], [0.608, 0.049, 0.496], "cde4e9", ICE, bevel=0.014)
-            for i in range(97 if hero else 24):
-                a = U(-0.283, 0.287)
-                z = U(-0.224, 0.223)
-                b.ellipsoid(
-                    [a, 0.028 + U(-0.005, 0.01), z],
-                    [U(0.011, 0.034), U(0.009, 0.021), U(0.014, 0.026)],
-                    choose(["eee7dd", "b4dce3", "e1e7ec", "cedadb"]),
-                    ICE,
-                    5,
-                    3,
-                    rx(rnd()) @ rz(rnd()),
-                    irreg=0.144,
-                )
+            ice_chips(97 if hero else 24, kind)
+
         if kind < 4:
             for j in range(4):
                 fish(
-                    [-0.219 + 0.147 * j, 0.077, U(-0.026, 0.025)],
+                    [-0.219 + 0.147 * j, .0315, U(-0.026, 0.025)],
                     U(0.349, 0.417),
                     kind,
                     pi * 0.5 + U(-0.141, 0.194),
@@ -1244,27 +1325,30 @@ def bed(p, kind, hero):
         elif kind == 4:
             for j in range(3):
                 crab(
-                    [-0.021 + U(-0.03, 0.036), 0.077 + j * 0.025, (j - 1) * 0.104],
+                    [-0.021 + U(-0.03, 0.036), .0315 + j * .025, (j - 1) * 0.104],
                     U(-0.269, 0.21),
                     U(0.826, 1.101),
                 )
         elif kind in [5, 7]:
             for j in range(15):
                 shell(
-                    [(j % 5 - 2) * 0.114, U(0.055, 0.071), (j // 5 - 1) * 0.137],
+                    [(j % 5 - 2) * 0.114, U(.034, .0347), (j // 5 - 1) * 0.137],
                     U(0.072, 0.107),
                     U(-0.461, 0.539),
                 )
         elif kind == 6:
             for j in range(4):
-                squid([-0.21 + j * 0.136, 0.077, -0.022], U(0.838, 1.054), U(-0.125, 0.136))
+                squid([-0.21 + j * 0.136, .0315, -0.022], U(0.838, 1.054), U(-0.125, 0.136))
         else:
+            # A green liner sits on the wooden bottom and supports the lower course.
+            b.box([0, .006, 0], [.597, .029, .485], "667745", CLOTH, bevel=.009)
+            lower = []
             for i in range(24):
-                produce(
+                lower.append(produce(
                     [(i % 6 - 2.5) * 0.096, U(0.058, 0.061), (i // 6 - 1.5) * 0.116], kind - 8, U(0.044, 0.057)
-                )
+                ))
             for i in range(15):
-                produce([(i % 5 - 2) * 0.097, U(0.122, 0.149), (i // 5 - 1) * 0.111], kind - 8, 0.048)
+                produce([(i % 5 - 2)*.097, U(.122, .149), (i//5-1)*.111], kind-8, .0478, lower)
         text = [
             "真鯛",
             "あじ",
@@ -1309,6 +1393,31 @@ def redLight(x, z):
     b.ring([x, y - 0.105, z], 0.234, 0.012, "dd4b27", GLAZE, 24, 6)
     b.lathe([x, y, z], [(-0.104, 0.221), (-0.118, 0.148), (-0.112, 0)], "ffe2b8", LED, 22)
     bulb([x, y - 0.124, z], 0.053)
+
+
+def shelf_stock(x, y, column, row, fruit):
+    """Printed dispatch cartons and a paper sleeve folded over the lid."""
+    color = choose(["f4ce87", "f8ece0", "efad63", "b94e38"])
+    slot = (column*7 + row*3 + round(x*9)) % 6
+    ink = ["245447", "283e4b", "8c2b22", "88572d", "513029", "38503c"][slot]
+    names = (["加賀野菜", "季節の果実", "ゆず", "加賀の梨", "りんご", "みかん"] if fruit else
+             ["一夜干し", "能登の塩", "旬の魚", "加能がに", "干物", "北陸の幸"])
+    h = [.233, .184, .216, .251, .226, .195][slot]
+    w = [.334, .321, .315, .349, .328, .325][slot]
+    with b.at([x, y, -2.36], .026*sin(column*5.79 + row)):
+        b.box([0, h*.5, 0], [w, h, .204], color, PAPER)
+        b.box([0, h-.016, 0], [w+.007, .034, .211], C(color)*.90, PAPER)
+        # Both ends of the sleeve sit on the vertical wall of the carton.
+        for side in (-1, 1):
+            with b.at(O, 0 if side == 1 else pi):
+                b.box([0, h*.46, .1035], [w*.926, .057, .003], ink, PAPER)
+                b.label([-.018, h*.46, .1056], .18, .039, names[slot], "fff4d6", ts="brush")
+                b.label([.114, h*.46, .1057], .037, .032, "市", "ffcf81", ts="sans")
+        path = [[.003, .103], [h-.036, .103], [h-.032, .107], [h+.002, .107],
+                [h+.002, -.107], [h-.032, -.107], [h-.036, -.103], [.003, -.103]]
+        b.grid([[[dx, dy, dz] for dx in (-w*.409, -w*.334)] for dy, dz in path], "f4e7ba", PAPER)
+        if slot % 2:
+            b.label([0, h+.002, 0], .206, .053, names[slot], ink, rx(-pi/2), ts="brush")
 
 
 def stall(p, a, w, what, hero=False):
@@ -1400,20 +1509,15 @@ def stall(p, a, w, what, hero=False):
                 b.box([0, 0.397, -1.976 - j * 0.318], [w * 0.963, 0.792, 0.996], C("967050", 1.011), WOOD)
                 b.box([0, 1.183 + j * 0.552, -2.48], [w * 0.924, 0.049, 0.466], "d7c29a", WOOD)
                 b.box([0, 1.459 + j * 0.552, -2.595], [w * 0.924, 0.479, 0.191], "5e5143", WINDOW, extra=0.208)
-                for t in range(int(w * 2.19)):
-                    x = (t - int(w * 2.19) * 0.5) * 0.423
-                    if (t + j) % 4 == 0:
-                        for g in [-1, 0, 1]:
-                            bottle([x + g * 0.111, 1.209 + j * 0.552, -2.331], 0.948, False)
-                        continue
-                    if t % 3 == 0:
-                        b.box([x, 1.374 + j * 0.552, -2.207], [0.098, 0.183, 0.045], paper, PAPER)
-                    b.box(
-                        [(t - int(w * 2.19) * 0.5) * 0.423, 1.332 + j * 0.552, -2.306],
-                        [0.328, 0.243, 0.196],
-                        choose(["f4ce87", "f8ece0", "efad63", "b94e38"]),
-                        PAPER,
-                    )
+                cols = int(w * 2.19)
+                pitch = min(.423, (w*.924-.38)/max(1, cols-1))
+                for t in range(cols):
+                    x = (t-(cols-1)*.5)*pitch
+                    if (t+j) % 4 == 0:
+                        for g in (-1, 0, 1):
+                            bottle([x+g*.111, 1.2075+j*.552, -2.331], .945+.042*cos(t+g*2+j), False)
+                    else:
+                        shelf_stock(x, 1.2075+j*.552, t, j, veg)
             for ix in range(int(w / 1.04)):
                 x = -w * 0.381 + 1.012 * ix
                 b.rod([x, 2.663, -0.116], [x, 2.409, -0.113], 0.004, black, METAL, m=6)
