@@ -84,9 +84,12 @@ struct NativeSurface {
   bounds={};
   logline("DXGI composition "+std::to_string(x)+"x"+std::to_string(y)+(wide?" HDR10":" SDR"));
  }
- void prepare(ID3D12CommandQueue* queue,UINT x,UINT y,const float* viewport){
+ template<class Retire>
+ void prepare(ID3D12CommandQueue* queue,UINT x,UINT y,const float* viewport,Retire retire){
   monitor();
   if(!swap||x!=width||y!=height||panelHDR!=hdr){
+   // No front buffer can be replaced while an older list references it.
+   if(swap)retire();
    if(panelHDR){
     try{open(queue,x,y,true);}
     catch(const std::exception& e){

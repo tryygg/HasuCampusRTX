@@ -24,7 +24,11 @@ cbuffer Params:register(b0){
  float4 viewRect;
  column_major float4x4 skyToLastClip;
 };
+#if GPU_INPUT
+Texture2D<uint4> planes:register(t4);
+#else
 ByteAddressBuffer src:register(t0);
+#endif
 RaytracingAccelerationStructure world:register(t1);
 ByteAddressBuffer verts:register(t2);
 Texture2D<float4> result:register(t3);
@@ -54,8 +58,18 @@ float3 hdr10(float3 value){
  return pow((3424./4096.+(2413./128.)*y)/(1.+(2392./128.)*y),2523./32.);
 }
 float3 rgb(uint u){return linearize(float3(u&255,(u>>8)&255,(u>>16)&255)/255.);}
+#if GPU_INPUT
+// VideoFrame snapshots are top-down. Load the original bytes as integers,
+// including the material tag in alpha. Never filter or transform the data.
+float3 readColor(int2 p){return linearize(float3(planes.Load(int3(bound(p),0)).rgb)/255.);}
+uint4 readZ(int2 p){return planes.Load(int3(bound(p)+int2(0,H),0));}
+float zAt(int2 p){uint3 v=readZ(p).rgb;return (v.r|(v.g<<8)|(v.b<<16))/16777215.;}
+uint surfaceAt(int2 p){return readZ(p).a;}
+#else
 float3 readColor(int2 p){return rgb(src.Load(idx(p)));}
 float zAt(int2 p){return (src.Load(W*H*4+idx(p))&0xffffff)/16777215.;}
+uint surfaceAt(int2 p){return src.Load(W*H*4+idx(p))>>24;}
+#endif
 float3 positionAt(int2 p,float z){
  float2 uv=(float2(p)+.5+jitter.xy)/size();
  float4 a=mul(invVP,float4(uv*float2(2,-2)+float2(-1,1),z*2-1,1));
@@ -113,7 +127,6 @@ float trace(float3 p,float3 dir,float radius,out uint id){
 }
 float3 disk(float angle,float rad,float3 u,float3 v){return (cos(angle)*u+sin(angle)*v)*rad;}
 float luminance(float3 x){return dot(x,float3(.2126,.7152,.0722));}
-uint surfaceAt(int2 i){return src.Load(W*H*4+idx(i))>>24;}
 bool liquid(uint kind){return kind==37||kind==109;}
 // Smooth gradients over triangular cells. Each corner contributes a compact
 // radial kernel. The derivative gives a continuous slope without straight ridges.

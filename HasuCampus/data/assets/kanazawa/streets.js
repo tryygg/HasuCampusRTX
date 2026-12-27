@@ -1,3 +1,4 @@
+import {readAsset,installMeshes} from "./jobs.js";
 // Each walk owns its own geometry, shadows, water, floor, acoustic anchors and camera.
 // The asset stream is local, metres, little endian. See studio.py for the exporter.
 import {climate} from "../climate.js";
@@ -32,17 +33,6 @@ function acquireInk(DataTexture,wrap,linear){
 }
 function releaseInk(){
  if(!--latticeUsers){latticeTexture.dispose();latticeTexture=null;}
-}
-let half;
-function halfFloats(){
- if(!half){
-  half=new Float32Array(65536);
-  for(let i=0;i<65536;i++){
-   const e=(i>>10)&31,m=i&1023;
-   half[i]=(i>>15?-1:1)*(e?Math.pow(2,e-15)*(1+m/1024):m/16777216);
-  }
- }
- return half;
 }
 function lettering(entries){
  const c=document.createElement("canvas");c.width=c.height=4096;
@@ -166,7 +156,7 @@ function walkSurface(meta){
   return best;
  };
 }
-export function createWalk({campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,hn,bn,un,qt:Geometry,Jt:Attribute,zi,De,xs,$i,pe,Vn,No,Ze,Ve,Pi,oe,zo,en,Bn},id){
+export function createWalk({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,hn,bn,un,qt:Geometry,Jt:Attribute,zi,De,xs,$i,pe,Vn,No,Ze,Ve,Pi,oe,zo,en,Bn},id){
  const tiles=waterBounds(),viewProjection=new Nt();
  const scene=new $n(),materials=new Map(),textures=[],meshes=[],water=[];
  scene.name="Kanazawa / "+id;scene.userData.localLighting=true;
@@ -228,44 +218,9 @@ export function createWalk({campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,hn,bn,u
   materials.set(group,mat);
   return mat;
  }
- function unpack(bytes){
-  const size=new DataView(bytes).getUint32(0,true);
-  meta=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,4,size)));
-  if(meta.key!==id)throw Error("Invalid walk "+id);
-  let offset=4+size;
-  const half=halfFloats();
-  for(const [group,n,count,lo,hi,seams=0] of meta.chunks){
-   const g=new Geometry();
-   function decode(name,T,U,width,normalized,read){
-    const data=new T(bytes,offset,n*width),interleaved=new U(n*width);offset+=data.byteLength;
-    for(let k=0;k<width;k++)for(let j=0;j<n;j++){
-     const v=data[n*k+j];interleaved[j*width+k]=read?read(v,k):v;
-    }
-    g.setAttribute(name,new Attribute(interleaved,width,normalized));
-   }
-   decode("position",Uint16Array,Float32Array,3,false,(v,k)=>lo[k]+v*(hi[k]-lo[k])/65535);
-   decode("uv",Uint16Array,Float32Array,2,false,group==="print"?v=>v/65535:v=>half[v]);
-   decode("normal",Int8Array,Int8Array,3,true);
-   decode("ink",Uint8Array,Uint8Array,4,true);
-   decode("detail",Uint8Array,Uint8Array,2,true);
-   offset=(offset+3)&~3;
-   const T=n<=65535?Uint16Array:Uint32Array;
-   g.setIndex(new Attribute(new T(bytes,offset,count).slice(),1));
-   offset=(offset+count*T.BYTES_PER_ELEMENT+3)&~3;
-   // Border vertices use their common float32 position, independent of
-   // each tile's local 16-bit grid. The normals and UVs stay independent.
-   if(seams){
-    if(seams<0||seams>n||offset+seams*16>bytes.byteLength)throw Error("Invalid seam table "+id);
-    const indices=new Uint32Array(bytes,offset,seams);
-    const exact=new Float32Array(bytes,offset+seams*4,seams*3);
-    const position=g.getAttribute("position").array;
-    for(let j=0;j<seams;j++){
-     const v=indices[j];
-     if(v>=n)throw Error("Invalid seam index "+id);
-     position[3*v]=exact[j];position[3*v+1]=exact[seams+j];position[3*v+2]=exact[2*seams+j];
-    }
-    offset+=seams*16;
-   }
+ function unpack(packet){
+  meta=packet.meta;
+  installMeshes(packet,Geometry,Attribute,(g,group)=>{
    const mesh=new Mesh(g,material(group));
    mesh.name=id+" / "+group;
    mesh.userData.group=group;
@@ -274,13 +229,11 @@ export function createWalk({campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,hn,bn,u
    if(group==="glass")mesh.renderOrder=3;
    if(group==="mist")mesh.renderOrder=2;
    if(group==="glass"&&sceneMode===2)mesh.userData.rainRoof=true;
-   g.computeBoundingSphere();
    if(id==="aquarium"&&group==="glow")g.boundingSphere.radius+=21;
    if(group==="tedoriMotion")mesh.frustumCulled=false;
    if(group==="flora"||group==="cloth")g.boundingSphere.radius+=.42;
    meshes.push(mesh);scene.add(mesh);
-  }
-  if(offset!==bytes.byteLength)throw Error("Incomplete walk "+id);
+  });
  }
  function texture(key,tile,repeat=false){
   const t=tile instanceof HTMLCanvasElement?new zo(tile):new en(tile);
@@ -292,9 +245,7 @@ export function createWalk({campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,hn,bn,u
  }
  async function load(){
   const fetchMesh=async()=>{
-   const res=await fetch(assets("kanazawa/"+id+".bin"));
-   if(!res.ok)throw Error(id+" "+res.status);
-   const data=await new Response(res.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+   const data=await readAsset(assets("kanazawa/"+id+".bin"),"walk",id,fastDraw);
    if(!freed)unpack(data);
   };
   await Promise.all([fetchMesh(),...[["bark","bark.c695b8390e"],["foliage","leafmass.11bc6dfbdd"],["sprays","leafspray.2015d28267"]].map(async ([key,path])=>{
@@ -374,19 +325,20 @@ export function createWalk({campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,hn,bn,u
    for(const [m,on,mat] of before){m.visible=on;m.material=mat;}
   }
  }
- let lastLights;
+ let lastLights=-1;
  function lights(){
   const rig=scene.userData.lightRig;
   if(!rig.count)return;
   oe.getWorldDirection(target);
   const picked=rig.choose(oe.position,target);
-  if(picked===lastLights)return;
-  lastLights=picked;
+  if(rig.revision===lastLights)return;
+  lastLights=rig.revision;
   shared.lampPos.value.fill(0);shared.lampInk.value.fill(0);
   for(let j=0;j<picked.length;j++){
    const [x,y,z,r,a,b,c]=picked[j].paint;
-   shared.lampPos.value.set([x,y,z,1/(r*r)],j*4);
-   shared.lampInk.value.set([a,b,c,1],j*4);
+   const p=shared.lampPos.value,q=shared.lampInk.value,k=4*j;
+   p[k]=x;p[k+1]=y;p[k+2]=z;p[k+3]=1/(r*r);
+   q[k]=a;q[k+1]=b;q[k+2]=c;q[k+3]=1;
   }
  }
  function skyCamera(cam){

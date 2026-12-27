@@ -1,3 +1,4 @@
+import {readAsset,installMeshes} from "./jobs.js";
 import {makeLightRig} from "./lighting.js";
 import {climate,weatherShader} from "../climate.js";
 // Kanazawa. Local +X is right of bearing 242 degrees, +Z points inland.
@@ -298,7 +299,7 @@ void main(){
 
 const mix=(a,b,t)=>a+(b-a)*t;
 const clamp=(a,b,c)=>Math.min(c,Math.max(b,a));
-export function createPark({campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,bn,un,hn,qt:Geometry,Jt:Attribute,zi,De,xs,$i,pe,Vn,No,Ze,Ve,Pi,oe,en,Bn,lightPresets,palettes,lenses}){
+export function createPark({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,bn,un,hn,qt:Geometry,Jt:Attribute,zi,De,xs,$i,pe,Vn,No,Ze,Ve,Pi,oe,en,Bn,lightPresets,palettes,lenses}){
  const scene=new $n(),disposed=new Set();
  scene.name="Kanazawa / Utatsuyama";
  // Light pools on the seats and sign are shaded locally, with no campus lamps.
@@ -491,51 +492,28 @@ export function createPark({campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,bn,un,h
    return v>=edge(u)+.244*Math.hypot(1,slope)?0:null;
  }
  const base=name=>new URL("assets/kanazawa/"+name,document.baseURI).href;
- async function read(name){
-   const res=await fetch(base(name));
-   if(!res.ok)throw Error(name+" "+res.status);
-   return new Response(res.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
- }
- function unpack(bytes){
-   const len=new DataView(bytes).getUint32(0,true);
-   const head=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,4,len)));
-   let offset=4+len;
-   if(head.meshes){
-    curb=head.curb;
-    lookout(scene,{bytes,offset,meshes:head.meshes});return;
-   }
-   for(const {type,p,f,lo,hi} of head){
-    const coords=new Uint16Array(bytes,offset,p*3);offset+=p*6;
-    const a=new Float32Array(p*3);
-    for(let k=0;k<3;k++){
-     const scale=(hi[k]-lo[k])/65535;
-     for(let j=k;j<a.length;j+=3)a[j]=lo[k]+coords[j]*scale;
-    }
-    const g=new Geometry();
-    g.setAttribute("position",new Attribute(a,3));
-    if(type!==2){
-     g.setAttribute("parkTone",new Attribute(new Uint8Array(bytes,offset,p*4).slice(),4,true));
-     offset+=p*4;
-    }
-    offset=(offset+3)&~3;
-    const T=p<65536?Uint16Array:Uint32Array;
-    g.setIndex(new Attribute(new T(bytes,offset,3*f).slice(),1));
-    offset=(offset+3*f*T.BYTES_PER_ELEMENT+3)&~3;
-    const mesh=new Mesh(g,paint[type]);
-    mesh.name=["","Kanazawa buildings","Ishikawa terrain","Woodland"][type];
-    g.computeBoundingBox();
-    const bb=g.boundingBox;
-    mesh.userData.noShadow=type===3||bb.distanceToPoint(new X())>650;
-    scene.add(mesh);
-   }
-   if(offset!==bytes.byteLength)throw Error("Invalid region mesh");
- }
+ const read=name=>readAsset(base(name),"raw",name);
  async function load(){
   const {makeGrove}=await import("./grove.js");
   grove=makeGrove({scene,shared,common,Mesh,Geometry,Attribute,De,No,Ze,en,Bn,se,X,lightPresets,palettes});
   await Promise.all([grove.load(read),...["lookout.bin","district.bin","terrain.bin","land.bin"].map(async name=>{
+    if(name==="district.bin"||name==="terrain.bin"){
+     const data=await readAsset(base(name),"region",name,fastDraw);
+     installMeshes(data,Geometry,Attribute,(g,type)=>{
+      const mesh=new Mesh(g,paint[type]);
+      mesh.name=["","Kanazawa buildings","Ishikawa terrain","Woodland"][type];
+      mesh.userData.noShadow=type===3||g.boundingBox.distanceToPoint(new X())>650;
+      scene.add(mesh);
+     });
+     return;
+    }
     const buffer=await read(name);
-    if(name!=="land.bin")return unpack(buffer);
+    if(name==="lookout.bin"){
+     const len=new DataView(buffer).getUint32(0,true);
+     const head=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,4,len)));
+     curb=head.curb;
+     lookout(scene,{bytes:buffer,offset:4+len,meshes:head.meshes});return;
+    }
     if(buffer.byteLength!==4096*4096*4)throw Error("Missing land cover");
     const map=new hn(new Uint8Array(buffer),4096,4096);
     map.minFilter=map.magFilter=pe;map.needsUpdate=true;

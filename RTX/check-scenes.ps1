@@ -1,23 +1,50 @@
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet("stage","blossom","water","motion","transfer","lighting","walks","reload","benchmark","window")]
+    [ValidateSet("stage","blossom","water","motion","transfer","lighting","walks","reload","benchmark","window","texture","spatial","pan","cpu")]
     [string]$Scene,
     [ValidateSet(1280,1440,1600,1920,2560)][int]$Width=1600,
-    [ValidateSet("auto","pbo","webgl")][string]$Transport="auto"
+    [ValidateSet("auto","pbo","webgl","texture","webgpu")][string]$Transport="auto",
+    [switch]$AllViews
 )
 $ErrorActionPreference="Stop"
 $Scene=$Scene.ToLowerInvariant()
-if($Transport -ne "auto" -and $Scene -ne "benchmark" -and !($Scene -eq "transfer" -and $Transport -eq "webgl")){
-    throw "Use -Transport with benchmark, or transfer -Transport webgl"
+if($AllViews -and $Scene -ne "spatial"){throw "Use -AllViews with spatial"}
+if($Transport -ne "auto" -and $Scene -notin "benchmark","cpu","window","pan","reload","walks" -and !($Scene -eq "transfer" -and $Transport -eq "webgl")){
+    throw "Use -Transport with benchmark, cpu, pan, window, reload, walks or transfer -Transport webgl"
 }
+if($Transport -eq "webgl" -and $Scene -notin "benchmark","transfer"){throw "This test needs direct output"}
+# Sample only this test process and its own WebView2 descendants. CPU
+# milliseconds are accumulated over all logical cores, not wall frame time.
+function Measure-SceneCPU([Diagnostics.Process]$App){
+    $list=Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'"
+    $browser=($list | Where-Object ParentProcessId -eq $App.Id).ProcessId
+    if(!$browser){throw "Test WebView2 not found"}
+    $children=$list | Where-Object {$_.ProcessId -in $browser -or $_.ParentProcessId -in $browser}
+    $ids=@($App.Id)+@($children.ProcessId)
+    $group=Get-Process -Id $ids
+    try{
+        $start=($group | ForEach-Object {$_.TotalProcessorTime.TotalMilliseconds} | Measure-Object -Sum).Sum
+        $watch=[Diagnostics.Stopwatch]::StartNew()
+        Start-Sleep -Milliseconds 6000
+        $end=($group | ForEach-Object {$_.Refresh();$_.TotalProcessorTime.TotalMilliseconds} | Measure-Object -Sum).Sum
+        $ms=$watch.Elapsed.TotalMilliseconds
+        if($ms -gt 6650){throw "CPU sample exceeded its camera window"}
+        return 1000*($end-$start)/$ms
+    } finally {
+        foreach($p in $group){$p.Dispose()}
+    }
+}
+
 $work=Join-Path $PSScriptRoot ("test\"+$Scene+"-"+(Get-Date -Format "yyyyMMdd-HHmmss-fff"))
 $app=Join-Path $work "bin"
 $null=New-Item -ItemType Directory -Path $app
-foreach($file in "HasuCampusRTX.exe","nvngx_dlss.dll","campus.cso","resolve.cso","present.cso"){
+foreach($file in "HasuCampusRTX.exe","nvngx_dlss.dll","campus.cso","resolve.cso","present.cso","campus-gpu.cso","resolve-gpu.cso"){
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "bin\$file") -Destination $app
 }
 $js=[IO.File]::ReadAllText((Join-Path $PSScriptRoot "bin\bridge.js"))
-$test=[IO.File]::ReadAllText((Join-Path $PSScriptRoot "src\$Scene-test.js"))
+$sequence=if($Scene -eq "cpu"){"pan"}else{$Scene}
+$test=[IO.File]::ReadAllText((Join-Path $PSScriptRoot "src\$sequence-test.js"))
+if($AllViews){$test=$test.Replace("const allViews=false;","const allViews=true;")}
 $first=$js.IndexOf('// Test-only camera sequence')
 $end=$js.IndexOf('send("ready");')
 $size='OW=Math.max(8,Math.floor(width*ratio/2)*2);OH=Math.max(8,Math.floor(height*ratio/2)*2);'
@@ -37,21 +64,23 @@ $campus=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\HasuCampus"))
 if(!$env:HASU_CAMPUS_ROOT -and (Test-Path -LiteralPath (Join-Path $campus "data\resources.json"))){
     $psi.EnvironmentVariables["HASU_CAMPUS_ROOT"]=$campus
 }
-$direct=($Scene -in "walks","transfer","reload","benchmark","window") -and $Transport -ne "webgl"
+$direct=($Scene -in "walks","transfer","reload","benchmark","window","texture","spatial","pan","cpu") -and $Transport -ne "webgl"
 $psi.EnvironmentVariables["HASU_PRESENT"]=if($direct){"direct"}else{"webgl"}
-$psi.EnvironmentVariables["HASU_TRANSFER"]=if($Transport -eq "pbo"){"pbo"}else{"auto"}
-if($Scene -eq "window"){
+$psi.EnvironmentVariables["HASU_TRANSFER"]=if($Scene -eq "transfer"){"webgpu"}elseif($Transport -eq "webgl"){"auto"}else{$Transport}
+if($Scene -in "window","pan"){
     & (Join-Path $PSScriptRoot "src\build-capture.cmd") $work
     if($LASTEXITCODE){throw "Could not build Windows capture probe"}
 }
 $process=[Diagnostics.Process]::Start($psi)
 try {
-    if($Scene -eq "window"){
+    $samples=[ordered]@{}
+    if($Scene -in "window","pan","cpu"){
         # Sample only the offscreen --test window. No desktop frames are saved.
         $report=Join-Path $work "evidence\capture.txt"
         $logFile=Join-Path $work "evidence\run.log"
-        $limit=(Get-Date).AddSeconds(152)
-        foreach($mode in 3,2){
+        $limit=(Get-Date).AddSeconds(240)
+        $views=if($Scene -eq "window"){3,2}else{"stage","quality","lookout","station","park"}
+        foreach($mode in $views){
             $found=$false
             while((Get-Date) -lt $limit -and !$process.HasExited){
                 if((Test-Path -LiteralPath $logFile) -and (Select-String -LiteralPath $logFile -Pattern "Measure $mode begin" -SimpleMatch -Quiet)){
@@ -61,6 +90,10 @@ try {
                 Start-Sleep -Milliseconds 50
             }
             if(!$found){throw "Missing test pan for mode $mode. See $work\evidence"}
+            if($Scene -eq "cpu"){
+                $samples[$mode]=Measure-SceneCPU $process
+                continue
+            }
             $result=& (Join-Path $work "capture-rate.exe") $process.Id 6000
             if($LASTEXITCODE){throw "Window capture unavailable for mode $mode ($result)"}
             "Mode $mode $result" | Tee-Object -FilePath $report -Append
@@ -75,6 +108,10 @@ try {
         throw "Test failed. See $work\evidence"
     }
     if($direct -and $log -notmatch "DXGI composition "){throw "Direct composition unavailable. See $work\evidence"}
+    if($Transport -eq "texture" -or $Scene -eq "texture"){
+        if($log -notmatch "Verified GPU texture " -or $log -match "Texture input (unavailable|error|fallback)"){throw "Texture path inactive. See $work\evidence"}
+    }
+    if($Transport -eq "webgpu" -and $log -notmatch "WebGPU async input, verified"){throw "WebGPU path inactive. See $work\evidence"}
     function Assert-LogCount([string]$Pattern,[int]$Count){
         $actual=[regex]::Matches($log,$Pattern).Count
         if($actual -ne $Count){throw "Expected $Count occurrences of '$Pattern', found $actual. See $work\evidence"}
@@ -112,6 +149,36 @@ try {
                 throw "Full plane validation incomplete. See $work\evidence"
             }
         }
+        texture {
+            Assert-LogCount "Testing output DXGI" 1
+            Assert-LogCount "Exact GPU planes " 8
+            Assert-LogCount "Input handoffs 20 banks=" 1
+            Assert-LogCount "WebGPU recovery complete" 1
+            Assert-LogCount "PBO recovery complete" 1
+            if([regex]::Matches($log,"Verified GPU texture [0-9]{7,} bytes").Count -lt 8 -or
+               [regex]::Matches($log,"Shading bytes changed 0 0 0").Count -lt 8){
+                throw "Missing color, depth or motion-vector comparisons. See $work\evidence"
+            }
+        }
+        spatial {
+            Assert-LogCount "Exact foliage mips " 7
+            $expected=if($AllViews){197}else{50}
+            Assert-LogCount "BATCH [^\r\n]+ depth=0 max=[01] " $expected
+            Assert-LogCount "BATCH DONE reduced=\d+ scenes=$expected\b" 1
+        }
+        cpu {
+            Assert-LogCount "Measure \S+ ACK/s" 5
+            foreach($mode in $samples.Keys){
+                $fps=[regex]::Match($log,"Measure $mode ACK/s ([\d.]+)").Groups[1].Value
+                if(![double]$fps){throw "No submitted frames at $mode"}
+                $perFrame=$samples[$mode]/[double]$fps
+                "$mode total CPU ms/s=$([Math]::Round($samples[$mode],1)) ACK/s=$fps approx CPU ms/frame=$([Math]::Round($perFrame,2))" | Tee-Object -FilePath $report -Append
+            }
+        }
+        pan {
+            Assert-LogCount "Measure \S+ ACK/s" 5
+            $log -split "\r?\n" | Where-Object {$_ -match "Measure \S+ ACK/s"}
+        }
         lighting {
             Assert-LogCount "Transport tests complete" 1
             Assert-LogCount "Linear roundtrip " 7
@@ -135,7 +202,7 @@ try {
         benchmark {
             Assert-LogCount "BENCH DONE" 1
             Assert-LogCount "BENCH \S+ count=160" 6
-            $log -split "\r?\n" | Where-Object {$_ -match "BENCH |Display: |WebGPU async input|BLAS bytes "}
+            $log -split "\r?\n" | Where-Object {$_ -match "BENCH |Display: |WebGPU async input|BLAS bytes |Verified GPU texture |Texture input fallback"}
         }
     }
     Write-Output "Verified $Scene ($Width x $Height). Screenshots and log: $work\evidence"

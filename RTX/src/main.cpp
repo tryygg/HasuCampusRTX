@@ -40,6 +40,8 @@ string readfile(const fs::path& f){
  std::ifstream in(f,std::ios::binary);if(!in)throw std::runtime_error("Missing "+f.u8string());
  return {std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>()};
 }
+#include <d3d12.h>
+#include "texture-input.h"
 #include "renderer.h"
 Renderer *graphics=nullptr;
 ComPtr<ICoreWebView2Environment> env;
@@ -59,7 +61,18 @@ void patch(string& src,const string& search,const string& replacement){
  src.replace(i,search.length(),replacement);
 }
 void integrate(string& src){
- src.insert(0,"import {waterBounds as makeNativeWaterBounds} from \"./kanazawa/visibility.js\";\nimport {makeLightRig as makeNativeRig} from \"./kanazawa/lighting.js\";\n");
+ src.insert(0,"import {processAsset as nativeAssetJob} from \"./kanazawa/jobs.js\";\nimport {waterBounds as makeNativeWaterBounds} from \"./kanazawa/visibility.js\";\nimport {makeLightRig as makeNativeRig} from \"./kanazawa/lighting.js\";\n");
+ // Keep the distributed campus bundle immutable. Only packets emitted by
+ // the local scene loader opt into adjacent indexed draws.
+ patch(src,"Ve,Pi,oe,zo,en,Bn},dest);","Ve,Pi,oe,zo,en,Bn,fastDraw:Ve.extensions.has('WEBGL_multi_draw')},dest);");
+ patch(src,"let Et=vt.isScene===!0?vt.overrideMaterial:null;for(let yt=0,zt=j.length;",
+   "let Et=vt.isScene===!0?vt.overrideMaterial:null;if(!Et&&j.length>10)campusRTX.warmList(j,vt,Tt,ne);if(vt.userData?.localLighting&&campusRTX.multiDraw(j,vt,Tt,hl,Et))return;for(let yt=0,zt=j.length;");
+ patch(src,"if(yt.isBatchedMesh)if(yt._multiDrawInstances",
+   "if(Tt.userData.drawPacket){let packet=Tt.userData.drawPacket;Ie.renderMultiDraw(packet.starts,packet.counts,packet.n)}else if(yt.isBatchedMesh)if(yt._multiDrawInstances");
+ patch(src,"(await Promise.all(t.map(i=>ai(n(i),!1,!1)))).map(RE)",
+   "await Promise.all(t.map(i=>ai(n(i),!1,!1).then(campusRTX.foliage)))");
+ patch(src,"Xf=(n,t,e)=>{let i=!1;for(let o=0,s=n.length-1;o<n.length;s=o++){let[r,a]=n[o],[c,l]=n[s];",
+   "Xf=(n,t,e)=>{let i=!1;for(let o=0,s=n.length-1;o<n.length;s=o++){let r=n[o][0],a=n[o][1],c=n[s][0],l=n[s][1];");
  // The original cache refresh picks up multi-material actors. The old pass
  // leaves red depth materials installed if a mesh has no userData.depth.
  patch(src,R"JS(let F=[];for(let J of d){let O=J.material.userData.depth;F.push(J.material,J.visible,J.layers.mask),J.layers.mask=1,!O||J.userData.noShadow||nt&&J.userData.far?J.visible=!1:(O.colorWrite=nt&&e.high,J.material=O)}let D=t.background;t.background=null,Wt.uLod.value=nt?0:1,s.setRenderTarget(P),s.clear(),s.render(t,Y),s.setRenderTarget(null),Wt.uLod.value=0,t.background=D,d.forEach((J,O)=>{J.material=F[O*3],J.visible=F[O*3+1],J.layers.mask=F[O*3+2]}),at.multiplyMatrices(Y.projectionMatrix,Y.matrixWorldInverse))JS",
@@ -131,7 +144,11 @@ void snapshot(const string& msg){
 // SharedBuffer ownership moves from JS to a single render worker on "frame"
 // and back on completion. WebView COM calls stay on the window's STA.
 struct FrameWorker {
- enum Result { webgl=0,native=1,stale=2,dropDLSS=3,disableDXR=4,retry=5 };
+ static bool preferTexture(){
+  const auto mode=_wgetenv(L"HASU_TRANSFER");
+  return !mode||!_wcsicmp(mode,L"auto")||!_wcsicmp(mode,L"texture");
+ }
+ enum Result { webgl=0,native=1,stale=2,dropDLSS=3,disableDXR=4,retry=5,dropTexture=6 };
  std::mutex mutex;
  std::condition_variable event;
  std::thread thread;
@@ -140,7 +157,44 @@ struct FrameWorker {
  bool closing=false;
  std::atomic<bool> occupied{false},online{false};
  bool activePage=false,pendingReady=false;
+ TextureInput textures;
+ Pair pair;
+ static constexpr UINT timeoutMs=1800;
+ ULONGLONG since=0;
+ UINT waiting=0;
+ bool tried=false;
+ void cancelInput(bool reply){
+  if(!waiting)return;
+  waiting=0;KillTimer(window,1);
+  if(reply&&web&&activePage)web->PostWebMessageAsString(L"dropped");
+ }
+ void textureReady(){
+  if(!waiting||!activePage)return;
+  if(!textures.enabled){
+   cancelInput(false);
+   web->PostWebMessageAsString(L"textureOff");return;
+  }
+  auto p=textures.take(waiting);
+  if(p){
+   cancelInput(false);post(memory,std::move(p));
+  }
+ }
+ void request(){
+  UINT stamp=reinterpret_cast<UINT*>(memory)[257];
+  if(occupied||waiting)return;
+  if(!stamp){post(memory);return;}
+  waiting=stamp;
+  textureReady();
+  if(waiting){
+   since=GetTickCount64();
+   if(!SetTimer(window,1,timeoutMs,nullptr)){
+    textures.disable("Cannot arm frame timeout");textureReady();
+   }
+  }
+ }
  void navigating(){
+  cancelInput(false);
+  textures.reset();
   ++graphics->epoch;activePage=false;pendingReady=false;
  }
  void readyForScript(){
@@ -165,7 +219,16 @@ struct FrameWorker {
   ComPtr<ICoreWebView2_17> out;check(web.As(&out));
   const auto inputMode=_wgetenv(L"HASU_TRANSFER");
   const bool forcePBO=inputMode&&!_wcsicmp(inputMode,L"pbo");
+  const bool useTexture=preferTexture()&&graphics->surface.enabled;
+  if(!tried&&useTexture&&graphics->lightGPU&&graphics->resolveGPU){
+   tried=true;
+   try{
+    textures.init(env.Get(),graphics->dev.Get(),[this](){textureReady();});
+    logline("Texture streams ready");
+   }catch(const std::exception& e){textures.close();logline(string("Texture input unavailable: ")+e.what());}
+  }
   const auto data=wstring(L"{\"mode\":")+(graphics->capable?L"3":L"1")+
+    L",\"texturePage\":"+std::to_wstring(textures.enabled?textures.page:0)+
     L",\"asyncInput\":"+(forcePBO?L"false":L"true")+
     L",\"direct\":"+(graphics->surface.enabled?L"true}":L"false}");
   check(out->PostSharedBufferToScript(shared.Get(),COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_WRITE,data.c_str()));
@@ -182,12 +245,12 @@ struct FrameWorker {
    PostMessage(window,WM_APP+3,0,0);
    bool retriedBuild=false;
    for(;;){
-    BYTE* src;
+    BYTE* src;Pair current;
     {
      std::unique_lock<std::mutex> lk(mutex);
      event.wait(lk,[this]{return closing||job;});
      if(closing)break;
-     src=job;job=nullptr;gpu.jobEpoch=serial;
+     current=std::move(pair);src=job;job=nullptr;gpu.jobEpoch=serial;
     }
     Result code=webgl;
     bool building=false;
@@ -196,35 +259,37 @@ struct FrameWorker {
      const auto* head=reinterpret_cast<const UINT*>(src);
      if(head[226]){
       building=true;
-      gpu.build(src,head[225]?1:0);
+      gpu.build(src,Renderer::sceneIndex(head));
       building=false;retriedBuild=false;
      }
-     if(!gpu.stale())gpu.draw(src);
+     if(!gpu.stale())gpu.draw(src,current);
      code=gpu.stale()?stale:!gpu.direct?webgl:gpu.surface.enabled?native:retry;
+    }catch(const Renderer::TextureError& e){
+     logline(string("Texture input error: ")+e.what());code=dropTexture;
     }catch(const Renderer::FeatureError& e){
      logline(string("NGX: ")+e.what());code=dropDLSS;
     }catch(const std::exception& e){
      logline(string(building?"Scene build: ":"GPU worker: ")+e.what());
      // Preserve the last committed scene. Retry a failed allocation once,
      // with the old slot freed to reduce peak VRAM. Never blame DLSS for it.
-     if(building&&!retriedBuild&&gpu.recoverBuild(((UINT*)src)[225]?1:0)){
+     if(building&&!retriedBuild&&gpu.recoverBuild(Renderer::sceneIndex((UINT*)src))){
       retriedBuild=true;code=retry;
      }else code=disableDXR;
     }
     PostMessage(window,WM_APP+2,code,0);
    }
-   if(gpu.sharedInput){
+   if(gpu.fence&&gpu.eventHandle){
     try{gpu.retire();}catch(const std::exception& e){logline(e.what());}
     gpu.sharedInput.Reset();gpu.mappedHeap.Reset();
    }
    if(SUCCEEDED(apartment))CoUninitialize();
   });
  }
- void post(BYTE* src){
+ void post(BYTE* src,Pair input={}){
   if(occupied.exchange(true))return;
   {
    std::lock_guard<std::mutex> lk(mutex);
-   job=src;serial=graphics->epoch.load();
+   pair=std::move(input);job=src;serial=graphics->epoch.load();
   }
   event.notify_one();
  }
@@ -235,6 +300,7 @@ struct FrameWorker {
   switch(state){
    case native:msg=L"presented";break;
    case stale:msg=L"dropped";break;
+   case dropTexture:textures.disable("validation");msg=L"textureOff";break;
    case retry:msg=L"retry";break;
    case dropDLSS:graphics->capable=false;msg=L"native";break;
    case disableDXR:graphics->ready=false;msg=L"off";break;
@@ -254,7 +320,7 @@ struct FrameWorker {
    closing=true;
   }
   event.notify_one();
-  thread.join();
+  thread.join();textures.close();
  }
  ~FrameWorker(){close();}
 };
@@ -264,9 +330,9 @@ void receive(const wstring& s){
  if(s==L"ready"){
   if(!worker->activePage)worker->readyForScript();
  }else if(s==L"frame"&&worker->activePage&&memory&&gpu.ready){
-  worker->post(memory);
+  worker->request();
  }else if(s==L"invalidate"){
-  ++gpu.epoch;
+  ++gpu.epoch;worker->cancelInput(true);
  }else if(s.find(L"log:")==0)logline(utf8(s.substr(4,1500)));
  else if(s.find(L"mode:")==0){
   ++gpu.epoch;
@@ -338,6 +404,12 @@ void attach(ICoreWebView2Controller *c){
 }
 LRESULT CALLBACK proc(HWND hwnd,UINT m,WPARAM wp,LPARAM lp){
  static bool full=false;static WINDOWPLACEMENT place={sizeof(place)};
+ if(m==WM_TIMER&&wp==1){
+  if(worker->waiting&&GetTickCount64()-worker->since>=FrameWorker::timeoutMs){
+   worker->textures.disable("Missing texture");worker->textureReady();
+  }
+  return 0;
+ }
  if(m==WM_SIZE){bounds();if(controller)controller->put_IsVisible(wp!=SIZE_MINIMIZED);}
  if(m==WM_SETFOCUS&&controller&&!test)controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
  if(m==WM_APP+2){worker->complete(wp);return 0;}
@@ -388,7 +460,9 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,LPWSTR arg,int){
   if(!window)throw std::runtime_error("Cannot open window");
   renderer.start();
   ShowWindow(window,test?SW_SHOWNOACTIVATE:SW_SHOW);
-  SetEnvironmentVariable(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",L"--force-high-performance-gpu --use-angle=d3d11 --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion");
+  wstring options=L"--force-high-performance-gpu --use-angle=d3d11 --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion";
+  if(NativeSurface::preferNative()&&FrameWorker::preferTexture())options+=L" --enable-features=msWebView2TextureStream";
+  SetEnvironmentVariable(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",options.c_str());
   check(CreateCoreWebView2EnvironmentWithOptions(nullptr,(profile/"WebView").c_str(),nullptr,Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
    [](HRESULT hr,ICoreWebView2Environment *e){
     if(FAILED(hr)){fail("WebView2 "+hexcode(hr));return hr;}env=e;
