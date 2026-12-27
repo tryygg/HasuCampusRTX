@@ -1,8 +1,9 @@
-import {readAsset,installMeshes} from "./jobs.js";
+import {readAsset,installMeshes,grassRuns} from "./jobs.js";
 import {makeLightRig} from "./lighting.js";
 import {climate,weatherShader} from "../climate.js";
 import {attachWeather,groundWeather} from "./weathering.js";
 import {lookoutSound} from "./acoustics.js";
+import {joinSummit,groundProbe} from "./utatsu-ground.js";
 // Kanazawa. Local +X is right of bearing 242 degrees, +Z points inland.
 // World-space surfaces, shared campus renderer and DXR depth buffer.
 export const common=`
@@ -71,14 +72,21 @@ in vec4 color;
 uniform sampler2D relief,atlas,canopy;
 uniform mat4 lightMatrix;
 out vec4 o;
-float shadow(vec3 p){
+float shadow(vec3 p,float levelGround){
  vec3 st=(lightMatrix*vec4(p,1.)).xyz*.5+.5;
  if(any(lessThan(st,vec3(.001)))||any(greaterThan(st,vec3(.999))))return 1.;
+ // The orthographic depth of a level receiver varies across the filter
+ // footprint. At sunset a one-texel step spans about 11 cm of lawn.
+ vec2 size=vec2(textureSize(relief,0));
+ float rise=levelGround*28./94.9*sqrt(max(0.,1.-sun.y*sun.y))/max(.06,sun.y);
  float a=0.;
  vec2 v=vec2(.67,.74);
  for(int i=0;i<12;i++){
   v=mat2(-.737369,.67549,-.67549,-.737369)*v;
-  a+=step(st.z-.00052,textureLod(relief,st.xy+v*sqrt(float(i)+.5)*.000207,0.).x);
+  vec2 hit=st.xy+v*sqrt(float(i)+.5)*.000207;
+  float sampleY=(floor(hit.y*size.y)+.5)/size.y;
+  float depth=st.z+(sampleY-st.y)*rise;
+  a+=step(depth-.00052,textureLod(relief,hit,0.).x);
  }
  float leaves=0.;
  for(int i=0;i<5;i++){
@@ -86,7 +94,8 @@ float shadow(vec3 p){
   leaves+=step(st.z-.00078,textureLod(canopy,st.xy+v*sqrt(float(i)+.41)*.00069,0.).r);
  }
  float direct=mix(.314+.113*dusk,1.,leaves*.20);
- return (a/12.)*direct;
+ vec3 edge=abs(st-.5);
+ return mix((a/12.)*direct,1.,smoothstep(.402,.497,max(max(edge.x,edge.y),edge.z)));
 }
 #if CATEGORY==0 || CATEGORY==2
 // Continuous patches of fresh and dry growth across the mesh boundary.
@@ -181,6 +190,15 @@ void main(){
  vec3 n=normalize(cross(dFdx(wp),dFdy(wp)));
  #if CATEGORY==0
  n=normalize(nrm);
+ #elif CATEGORY==2
+ // The welded apron carries a signed trail distance in the fourth channel.
+ // The untouched DEM has no vertex colours, so its default alpha is zero.
+ float apron=0.,clay=0.;
+ if(color.a>.5){
+  apron=(1.-smoothstep(12.,16.9,max(abs(wp.x),wp.z)))*smoothstep(-9.95,-6.4,wp.z);
+  float levelGround=1.-smoothstep(.06,.46,-wp.y);
+  n=normalize(mix(n,normalize(mix(nrm,vec3(0.,1.,0.),.67*levelGround)),apron));
+ }
  #endif
  if(dot(n,d)>0.)n=-n;
  float light=max(0.,dot(n,sun));
@@ -191,7 +209,7 @@ void main(){
  #if CATEGORY==0
  int k=int(color.w+.5);
  vec2 uv=wp.xz+vec2(.32,.62)*wp.y;
- occ=shadow(wp+vec3(0,.002,0));
+ occ=shadow(wp+vec3(0,.002,0),k==20||k==21?1.:0.);
  if(k==1||k==2||k==9||k==11||k==5){
    albedo=pow(max(albedo,.001),vec3(.64))*(.78+.16*noise(uv*22.));
    emit+=vec3(1.,.71,.43)*(.55*glint+.09*pow(1.-abs(dot(d,n)),3.))*(1.-night)*occ;
@@ -199,8 +217,6 @@ void main(){
  }else if(k<16){
    albedo=pow(max(albedo,.001),vec3(.64))*(.97+.22*noise(uv*(k>=6&&k<=8?vec2(7.,122.):vec2(84.))));
    if(k>=10)albedo*=vec3(.93,1.,1.12);
- }else if(k==18){
-   albedo=vec3(.69,.51,.404)*(.76+.35*noise(uv*16.)+.23*color.g);
  }else if(k>=30){
    albedo=mix(vec3(.184,.40,.247),vec3(.53,.664,.256),sat(color.g*1.35))*(.77+.28*color.r);
    if(k==31)albedo*=vec3(1.4,1.17,.96);
@@ -210,7 +226,6 @@ void main(){
    float m=dot(color.rgb,vec3(.31,.57,.12));
    float tip=(k==20||k==21)?sat((wp.y+.005)*17.):.0;
    albedo=lawn(wp.xz,tip)*(.869+.362*m);
-   if(k==19)albedo*=vec3(.75,.81,.79);
    n=normalize(mix(n,vec3(0,1,0),.74));light=max(0.,dot(n,sun));
  }
  if(night>.0)for(int i=0;i<3;i++){
@@ -262,10 +277,12 @@ void main(){
  if(dist<95.){
    float nearPark=1.-smoothstep(13.,33.,length(wp.xz));
    albedo=mix(vec3(.26,.433,.194)*(.82+.24*noise(wp.xz*1.35)+.13*noise(wp.xz*12.)),albedo,smoothstep(18.,78.,dist));
-   albedo=mix(albedo,lawn(wp.xz,.02),nearPark);occ=shadow(wp);
+   albedo=mix(albedo,lawn(wp.xz,.02),nearPark);
+   occ=shadow(wp+vec3(0.,.002*apron,0.),apron*(1.-smoothstep(.065,.44,-wp.y)));
  }
  float water=smoothstep(.24,.6,mask.r);
- float road=smoothstep(.14,.42,mask.g);
+ // The city road atlas is much coarser than the curved clay footpath.
+ float road=smoothstep(.14,.42,mask.g)*smoothstep(12.7,22.,length(wp.xz));
  albedo=mix(albedo,vec3(.18,.455,.54),water);
  emit+=water*vec3(.229,.248,.252)*(.6+.35*noise(wp.xz*.56+clock*.12))*(1.-night);
  albedo=mix(albedo,vec3(.524,.50,.482),road*.96);
@@ -275,18 +292,35 @@ void main(){
    emit+=road*vec3(1.,.69,.348)*spill*(night+.12*dusk);
    emit+=mask.b*vec3(.96,.63,.476)*(.016+.084*business)*night;
  }
- // Continue the imported footpath over the surveyed slope.
- if(dist<80.&&wp.z>7.){
-  float dz=wp.z-10.18;
-  float right=wp.x-6.6-.27*dz-1.46*(1.-cos(dz*.25));
-  float left=wp.x+11.68+1.67*dz/(1.+.066*dz);
-  float wear=.117*noise(wp.xz*11.)+.047*noise(wp.xz*3.);
-  float trail=max((1.-smoothstep(.61,.71,abs(right)-wear))*smoothstep(-.62,-.22,dz+.46*right),
-    (1.-smoothstep(.70,.84,abs(left)*.55-wear))*smoothstep(-1.35,-.32,dz-.38*(wp.x+11.4)));
-  vec3 gravel=vec3(.69,.51,.404)*(.81+.35*noise(wp.xz*16.));
-  albedo=mix(albedo,gravel,trail*(1.-smoothstep(9.,27.,dz)));
- }
  if(dist<94.)albedo*=1.-mask.a*.42;
+ // Use one continuous material across the original lawns, their extensions
+ // and the trail on the slope. Filter the irregular lip at glancing angles.
+ if(abs(wp.x)<42.&&wp.z> -10.&&wp.z<38.){
+   vec2 uv=wp.xz;
+   if(apron>0.){
+    float pigment=dot(color.rgb,vec3(.31,.57,.12));
+    vec3 turf=lawn(uv,0.)*(.869+.362*pigment);
+    albedo=mix(albedo,turf,apron);
+   }
+   float dz=wp.z-10.18;
+   float right=wp.x-6.6-.27*dz-1.46*(1.-cos(dz*.25));
+   float left=wp.x+11.91+1.67*dz/(1.+.066*max(-4.,dz));
+   float farEdge=max(.69-abs(right),.856-abs(left)*.545);
+   float weight=apron*(1.-smoothstep(9.24,11.8,wp.z));
+   float edge=mix(mix(-.26,clamp(farEdge,-.26,.26),smoothstep(7.8,9.1,wp.z)),color.w-1.,weight);
+   float shoulder=noise(uv*2.87)*.048+noise(uv*12.21)*.054+noise(uv*38.)*.036-.069;
+   float feather=.036+min(.084,.48*fwidth(edge));
+   clay=smoothstep(-feather,feather,edge+shoulder)*(1.-smoothstep(10.,27.,dz));
+   float tone=.916+.123*noise(uv*2.2)+.128*noise(uv*15.7)+.096*noise(uv*75.);
+   vec3 loam=vec3(.69,.51,.404)*tone;
+   loam*=.84+.16*smoothstep(-.03,.174,edge+shoulder);
+   albedo=mix(albedo,loam,clay);
+   if(night>.0&&apron>.0)for(int i=0;i<3;i++){
+    vec3 pos=i==0?vec3(-6.59,.34,-2.02):i==1?vec3(-3.45,.34,-1.45):vec3(-.87,.92,-.48);
+    vec3 l=pos-wp;
+    emit+=night*apron*albedo*vec3(1.,.73,.355)*(.33+.35*abs(dot(n,normalize(l))))/(1.+dot(l,l)*1.25);
+   }
+ }
  float hills=smoothstep(2250.,6300.,dist);
  albedo=mix(albedo,vec3(.16,.308,.344)*(.88+.21*forest),hills);
  #else
@@ -300,6 +334,8 @@ void main(){
  vec3 tint=shade*(.74+.245*max(n.y,0.))+key*occ*diff;
  #if CATEGORY==0
  if(int(color.w+.5)>=16&&int(color.w+.5)<30)tint+=dusk*vec3(.442,.305,.107)*occ;
+ #elif CATEGORY==2
+ tint+=dusk*vec3(.442,.305,.107)*occ*apron;
  #endif
  tint=mix(tint,vec3(.117,.167,.241)*(.75+.37*max(0.,n.y)+diff*.63),night);
  vec3 col=albedo*tint+emit;
@@ -315,7 +351,7 @@ void main(){
  col=walkGround(col,wp,n,night,dusk);
  #elif CATEGORY==2
  if(water<.1){
-  if(road<.1)col=wxGrass(col);
+  col=mix(wxGrass(col),col,max(road,clay));
   col=walkGround(col,wp,n,night,dusk);
  }
  #else
@@ -437,7 +473,8 @@ export function createPark({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
  `,{beauty:se(surface.texture),dusk:shared.dusk,night:shared.night,viewDepth:se(surface.depthTexture),
     solar,lens,veilTint,glowInk:glow,wxAir:shared.wxAir});
  const screen=new Mesh(new bn(2,2),finalMat);screen.frustumCulled=false;post.add(screen);
- let curb,time="dusk",dirty=true,grove,loss=-1;
+ let curb,ground,time="dusk",dirty=true,grove,loss=-1;
+ const pose=[-.4,8.22,0,-.083,0];
    // Curb centreline sampled from the sill of the Blender railing at 12.5 cm.
   function edge(u){
     const a=Math.max(0,Math.min(curb.length-1,(u+10.5)*8));
@@ -452,11 +489,28 @@ export function createPark({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
     const x=u+.87,z=v+.48;
     return nearBox(x*.927+z*.375,z*.927-x*.375,.533,.26);
   }
-  function lookout(scene,source){
-    const sound=lookoutSound();
-    scene.userData.sounds=sound.sounds;
+  function lookout(scene,source,survey){
+    const patch=joinSummit(source.meshes,survey,source.curb);
+    ground=groundProbe(patch);
+    pose[4]=ground(pose[0],pose[1]);
+    scene.userData.sounds=lookoutSound(ground);
+    const lawn=new Geometry();
+    lawn.setAttribute("position",new Attribute(patch.position,3));
+    lawn.setAttribute("parkTone",new Attribute(patch.parkTone,4));
+    lawn.setIndex(new Attribute(patch.ix,1));
+    lawn.computeVertexNormals();
+    if(fastDraw){
+      // Keep the collision index and normal accumulation in source order.
+      // Only the draw list is reordered, like the blades immediately above it.
+      const {ix,runs}=grassRuns(patch.position,patch.ix);
+      lawn.setIndex(new Attribute(ix,1));lawn.setDrawRange(0,ix.length);
+      lawn.userData.runs=runs;
+    }
+    const terrace=new Mesh(lawn,paint[2]);
+    terrace.name="Utatsu lawn and woodland trail";
+    scene.add(terrace);
     for(const {id,name,position,normal,parkTone,ix,runs} of source.meshes){
-      if(id===18)sound.path(position);
+      if(id>=16&&id<=19)continue;
       const blade=id===20||id===21;
       const g=new Geometry();
       for(const [key,a,stride] of [['position',position,3],['normal',normal,3],['parkTone',parkTone,4]])
@@ -486,44 +540,23 @@ export function createPark({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
         }
       }
     }
-    // Carry the open ends of the source path into the grove behind the lookout.
-    const p=[],ix=[];
-    function trail(left,right,cL,cR,dL,dR){
-      let offset=p.length/3;
-      for(let i=0;i<=28;i++){
-        const t=i/28;
-        const curve=(a,b,c)=>(1-t)**2*a+2*t*(1-t)*b+t*t*c;
-        for(const [a,b,c] of [[left,cL,dL],[right,cR,dR]])
-          p.push(curve(a[0],b[0],c[0]),.005-.035*Math.min(1,t*1.6),curve(a[1],b[1],c[1]));
-        const k=offset+2*i;
-        if(i)ix.push(k-2,k,k-1,k-1,k,k+1);
-      }
-    }
-    trail([-3.56,4.36],[-2.94,5.32],[-7.85,6.91],[-6.43,7.34],[-11.8,9.06],[-10.96,10.65]);
-    trail([4.55,2.85],[4.34,3.18],[6.1,4.68],[5.14,5.26],[7.25,9.92],[6.01,10.64]);
-    sound.path(p,ix);
-    const trailGeo=new Geometry();
-    trailGeo.setAttribute("position",new Attribute(new Float32Array(p),3));
-    const tints=Array.from({length:p.length/3},()=>[.48,.22,.22,18]).flat();
-    trailGeo.setAttribute("parkTone",new Attribute(new Float32Array(tints),4));
-    trailGeo.setIndex(ix);trailGeo.computeVertexNormals();
-    const path=new Mesh(trailGeo,paint[0]);path.name="Park path";scene.add(path);
-
   }
 
  function floor(u,v){
    if(u< -9.93||u>4.69||v>10.77||solid(u,v))return null;
    const slope=(edge(u+.12)-edge(u-.12))/.24;
-   return v>=edge(u)+.244*Math.hypot(1,slope)?0:null;
+   return v>=edge(u)+.244*Math.hypot(1,slope)?ground(u,v):null;
  }
  const base=name=>new URL("assets/kanazawa/"+name,document.baseURI).href;
  const read=name=>readAsset(base(name),"raw",name);
  async function load(){
+  let source,survey;
   const {makeGrove}=await import("./grove.js");
   grove=makeGrove({scene,shared,common,Mesh,Geometry,Attribute,De,No,Ze,en,Bn,se,X,lightPresets,palettes});
   await Promise.all([grove.load(read),...["lookout.bin","district.bin","terrain.bin","land.bin"].map(async name=>{
     if(name==="district.bin"||name==="terrain.bin"){
-     const data=await readAsset(base(name),"region",name,fastDraw);
+     const data=await readAsset(base(name),name==="terrain.bin"?"utatsu":"region",name,fastDraw);
+     if(data.summit)survey=data.summit;
      installMeshes(data,Geometry,Attribute,(g,type)=>{
       const mesh=new Mesh(g,paint[type]);
       mesh.name=["","Kanazawa buildings","Ishikawa terrain","Woodland"][type];
@@ -533,8 +566,7 @@ export function createPark({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
      return;
     }
     if(name==="lookout.bin"){
-     const source=await readAsset(base(name),"lookout",name,fastDraw);
-     curb=source.curb;lookout(scene,source);return;
+     source=await readAsset(base(name),"lookout",name,fastDraw);return;
     }
     const buffer=await read(name);
     if(buffer.byteLength!==4096*4096*4)throw Error("Missing land cover");
@@ -542,7 +574,8 @@ export function createPark({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
     map.minFilter=map.magFilter=pe;map.needsUpdate=true;
     shared.atlas.value=map;
   })]);
-  grove.replant(scene.children.filter(m=>m.material===paint[3]).map(m=>m.geometry));
+  curb=source.curb;lookout(scene,source,survey);
+  grove.replant(scene.children.filter(m=>m.material===paint[3]).map(m=>m.geometry),ground);
   changeTime("dusk");
  }
  function changeTime(name){
@@ -613,5 +646,5 @@ export function createPark({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
   grove?.dispose();
   canopy.dispose();shadow.dispose();surface.dispose();shared.atlas.value?.dispose();
  }
- return {load,render,withSun,floor,dispose,scene,changeTime,get time(){return time}};
+ return {load,render,withSun,floor,dispose,scene,pose,changeTime,get time(){return time}};
 }

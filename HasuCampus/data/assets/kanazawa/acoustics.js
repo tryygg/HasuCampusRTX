@@ -51,29 +51,10 @@ export function soundMap(id,meta,wood,covered){
  return sound;
 }
 
-// Accumulate the clay trail sections directly from the imported path and
-// its two extensions. Only the upper and lower edges of each strip survive.
-export function lookoutSound(){
- const bins=new Map();
- function add(key,z){
-  const edge=bins.get(key);
-  if(edge){edge[0]=Math.min(edge[0],z);edge[1]=Math.max(edge[1],z)}
-  else bins.set(key,[z,z]);
- }
- function path(vertices,indices){
-  for(let i=0;i<vertices.length;i+=3)add(Math.round(vertices[i]*8),vertices[i+2]);
-  // The hand-built continuation is coarser than the imported strip.
-  // Rasterise both borders so a step between its vertices still lands on clay.
-  if(indices)for(let i=0;i<indices.length;i+=3)for(let j=0;j<3;j++){
-   const a=indices[i+j]*3,b=indices[i+(j+1)%3]*3;
-   const x0=vertices[a]*8,x1=vertices[b]*8,z0=vertices[a+2],z1=vertices[b+2];
-   for(let n=Math.ceil(Math.min(x0,x1));n<=Math.max(x0,x1)&&x0!==x1;n++)
-    add(n,z0+(z1-z0)*(n-x0)/(x1-x0));
-  }
- }
- function surface(x,z){
-  const edge=bins.get(Math.round(x*8));
-  return edge&&z>=edge[0]-.04&&z<=edge[1]+.04?40:48;
- }
- return {path,sounds:{tree:[[-6,4,3],[7,3,-5],[-9.1,4,9.4],[3.6,3.8,9.89]],surface}};
+// The signed trail distance shares the triangles used for foot placement.
+export function lookoutSound(sample){
+ return {
+  tree:[[-6,4,3],[7,3,-5],[-9.1,4,9.4],[3.6,3.8,9.89]],
+  surface(x,z){return sample(x,z,true)>0?40:48;}
+ };
 }

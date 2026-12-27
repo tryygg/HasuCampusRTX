@@ -160,9 +160,99 @@ const leafLight=`
  }
 `;
 
+// Move the entire plant, including a wind-bent tip, by the displacement at
+// its root. A blade has five vertices, a broad leaf seven. The sector split
+// in grove.py may place the two halves of one plant in different buffers.
+export function fitHerbs(herbs,sample){
+ const count=herbs.reduce((n,g)=>n+g.attributes.position.count,0);
+ const root=new Uint32Array(count),length=new Uint8Array(count),foot=new Uint8Array(count);
+ function find(i){
+  while(root[i]!==i)i=root[i]=root[root[i]];
+  return i;
+ }
+ function join(i,j){
+  const a=find(i),b=find(j);
+  if(a===b)return;
+  if(foot[a]<foot[b])root[a]=b;
+  else root[b]=a;
+ }
+ let base=0;
+ for(const g of herbs){
+  const {uv,position}=g.attributes,ix=g.index.array;
+  for(let i=0;i<position.count;i++){root[base+i]=base+i;foot[base+i]=+(uv.array[2*i+1]===0);}
+  for(let i=0;i<ix.length;i+=3){
+   join(base+ix[i],base+ix[i+1]);join(base+ix[i],base+ix[i+2]);
+  }
+  base+=position.count;
+ }
+ for(let i=0;i<count;i++)length[find(i)]++;
+ const split=new Map();
+ base=0;
+ for(const {attributes:{position,uv,ink}} of herbs){
+  const p=position.array;
+  for(let i=0;i<position.count;i++){
+   const id=base+i;
+   if(length[find(id)]===(ink.array[4*i+3]===81?7:5))continue;
+   const key=[p[i*3],p[i*3+1],p[i*3+2],uv.array[i*2],uv.array[i*2+1]].join();
+   if(split.has(key))join(id,split.get(key));else split.set(key,id);
+  }
+  base+=position.count;
+ }
+ // The old path simply stopped near the trees. Return any plants that now
+ // fall in the extension to the nearest verge without changing their count.
+ const offset=new Float32Array(count*3);
+ base=0;
+ for(const {attributes:{position,ink}} of herbs){
+  const p=position.array;
+  for(let i=0;i<position.count;i++){
+   const id=base+i;
+   if(root[id]!==id||!foot[id])continue;
+   const x=p[i*3],z=p[i*3+2];
+   let dx=0,dz=0;
+   const verge=sample(x,z,true);
+   if(verge!==null&&verge>-.014){
+    const ux=x<0?.536:.962,uz=x<0?.844:-.273;
+    for(let j=1;j<=20;j++){
+     const d=(j%2?1:-1)*Math.ceil(j/2)*.114;
+     if(sample(x+ux*d,z+uz*d,true)<-.052){dx=ux*d;dz=uz*d;break;}
+    }
+   }
+   const y=sample(x+dx,z+dz);
+   if(y==null)continue;
+   offset[3*id]=dx;offset[3*id+2]=dz;
+   offset[3*id+1]=y-p[i*3+1]-(ink.array[4*i+3]===81?.015:.007);
+  }
+  base+=position.count;
+ }
+ // The second corner of a blade can be a few centimetres above a steep
+ // bank. Sink the whole blade just enough to seat both corners, even
+ // if its other half was decoded from a neighbouring sector.
+ base=0;
+ for(const {attributes:{position}} of herbs){
+  const p=position.array;
+  for(let i=0;i<position.count;i++){
+   const id=base+i;
+   if(!foot[id]||root[id]===id)continue;
+   const j=find(id)*3;
+   const y=sample(p[i*3]+offset[j],p[i*3+2]+offset[j+2]);
+   if(y!==null)offset[j+1]=Math.min(offset[j+1],y-p[i*3+1]-.002);
+  }
+  base+=position.count;
+ }
+ base=0;
+ for(const g of herbs){
+  const p=g.attributes.position.array;
+  for(let i=0;i<p.length;i+=3){
+   const j=find(base++)*3;
+   p[i]+=offset[j];p[i+1]+=offset[j+1];p[i+2]+=offset[j+2];
+  }
+  g.computeBoundingSphere();g.boundingSphere.radius+=.39;
+ }
+}
+
 // Geometry and textures only live for the duration of a visit.
 export function makeGrove({scene,shared,common,Mesh,Geometry,Attribute,De,No,Ze,en,Bn,se,X,lightPresets,palettes}){
- const textures=[],materials=[];
+ const textures=[],materials=[],herbs=[];
  let freed=false,wood;
  const uniforms={...shared,leafMass:se(null),leafSpray:se(null),bark:se(null),
     sunInk:se(new X()),skyInk:se(new X()),soilInk:se(new X())};
@@ -217,7 +307,9 @@ export function makeGrove({scene,shared,common,Mesh,Geometry,Attribute,De,No,Ze,
      off=(off+3)&~3;
      const T=n<65536?Uint16Array:Uint32Array;
      const ix=new T(bytes,off,indices);off=(off+ix.byteLength+3)&~3;
-     g.setIndex(new Attribute(ix.slice(),1));g.computeBoundingSphere();g.boundingSphere.radius+=.39;
+     g.setIndex(new Attribute(ix.slice(),1));
+     if(layer==="herb")herbs.push(g);
+     else {g.computeBoundingSphere();g.boundingSphere.radius+=.39;}
      const m=new Mesh(g,layers[layer]);
      m.name='Utatsu / '+layer;
      m.userData.noShadow=layer!=='branches';
@@ -233,8 +325,9 @@ export function makeGrove({scene,shared,common,Mesh,Geometry,Attribute,De,No,Ze,
  }
  // Terrain and planting data can decode in either order. Remove the original
  // trees only after both loads finish, leaving the terrain asset unmodified.
- function replant(woods){
+ function replant(woods,ground){
    if(freed)return;
+   fitHerbs(herbs,ground);
    const g=woods.find(g=>g.attributes.position.count===wood.vertices&&g.index.count===wood.count);
    if(!g)throw Error('Miharashidai planting data does not match terrain.bin');
    const original=g.index.array;

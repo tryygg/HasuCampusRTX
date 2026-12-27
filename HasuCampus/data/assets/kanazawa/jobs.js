@@ -75,9 +75,9 @@ export async function readAsset(url,kind,id,batch){
  return processAsset(task,[task.compressed],get);
 }
 
-// Opaque, wind-bent grass only. A cell owns whole triangles, including every
-// tip reaching into the neighbouring cell. The 10 cm allowance exceeds the
-// greatest displacement of a blade under the storm preset. No LOD or cutoff.
+// The opaque lawn and its wind-bent grass. A cell owns whole triangles,
+// including every tip reaching into the neighbouring cell. The 10 cm pad
+// covers the storm preset. No LOD or cutoff.
 export function grassRuns(p,src,cell=2){
  if(!(cell>0&&Number.isFinite(cell))||src.length%3)throw Error("Invalid verge grid");
  let x0=Infinity,z0=Infinity,x1=-Infinity,z1=-Infinity;
@@ -159,7 +159,7 @@ async function compute(task){
  const length=new DataView(bytes).getUint32(0,true);
  const meta=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,4,length)));
  let offset=4+length;
- const chunks=[];
+ const chunks=[],summit=task.kind==="utatsu"?[]:null;
  function bounds(p){
   let x=Infinity,y=x,z=x,X=-x,Y=-x,Z=-x;
   for(let i=0;i<p.length;i+=3){
@@ -242,7 +242,10 @@ async function compute(task){
    for(let i=3;rigid&&i<ink.length;i+=4)if(ink[i]>=95||ink[i]===65)rigid=false;
    chunks.push({group,n,ix,attrs:{position,uv,normal,ink,detail},bounds:bounds(position),rigid});
   }
- }else if(task.kind==="region"){
+ }else if(task.kind==="region"||summit){
+  // The GSI tiles share X and Z samples, but use independent 16-bit Y
+  // ranges. Reuse the first decoded elevation on every common edge.
+  const borders=summit&&new Map();
   for(const {type,p:n,f,lo,hi} of meta){
    const v=take(Uint16Array,n*3),position=new Float32Array(n*3);
    for(let k=0;k<3;k++){
@@ -251,7 +254,36 @@ async function compute(task){
    }
    const attrs={position};
    if(type!==2)attrs.parkTone=take(Uint8Array,n*4);
-   const ix=indices(f*3,n<65536);
+   let ix=indices(f*3,n<65536);
+   if(summit&&type===2){
+    const cols=ix[1];
+    if(ix[0]!==0||ix[2]!==1||cols<2||n%cols)throw Error("Invalid Utatsu elevation grid");
+    function weld(i){
+     const j=3*i,key=position[j]+","+position[j+2],y=borders.get(key);
+     if(y===undefined)borders.set(key,position[j+1]);
+     else position[j+1]=y;
+    }
+    for(let x=0;x<cols;x++){weld(x);weld(n-cols+x);}
+    for(let r=cols;r<n-cols;r+=cols){weld(r);weld(r+cols-1);}
+    // Remove exactly the cells replaced by the stitched lookout. Do this
+    // before batching, so the raster and DXR paths get identical faces.
+    if(lo[0]<18&&hi[0]>-19&&lo[2]<18&&hi[2]>-10.2){
+     const inside=new Uint8Array(n);
+     for(let i=0;i<n;i++){
+      const j=i*3,x=position[j],z=position[j+2];
+      if(x>-19&&x<18&&z>-10.2&&z<18){
+       inside[i]=1;summit.push(x,position[j+1],z);
+      }
+     }
+     let count=0;
+     for(let j=0;j<ix.length;j+=3){
+      const a=ix[j],b=ix[j+1],c=ix[j+2];
+      if(inside[a]&&inside[b]&&inside[c])continue;
+      ix[count++]=a;ix[count++]=b;ix[count++]=c;
+     }
+     ix=ix.subarray(0,count);
+    }
+   }
    // Woodland gets a new index buffer after replanting.
    chunks.push({group:type,n,ix,attrs,bounds:bounds(position),rigid:type!==3});
   }
@@ -310,7 +342,9 @@ async function compute(task){
   }
   delete pack.parts;
  }
- return {meta,chunks,packs};
+ const result={meta,chunks,packs};
+ if(summit)result.summit=new Float32Array(summit);
+ return result;
 }
 
 // Reconstruct the same per-object bounds and attribute types. Only buffer
