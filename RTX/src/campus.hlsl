@@ -20,7 +20,7 @@ cbuffer Params:register(b0){
  float4 wind;
  uint triangles,roomSlot,buildMesh,curtainOffset;
  uint openOffset,lampCount,localScene,waterTiles;
- uint stridePixels,outputHDR,directOutput,debugView;
+ uint stridePixels,reserved233,directOutput,debugView;
  float4 viewRect;
  column_major float4x4 skyToLastClip;
  uint auditUpload,textureStamp,auditW,auditH;
@@ -64,12 +64,6 @@ float3 linearize(float3 srgb){
 float3 displayRGB(float3 v){
  v=max(v,0.);
  return lerp(12.92*v,1.055*pow(v,1./2.4)-.055,step(.0031308,v));
-}
-float3 hdr10(float3 value){
- // Rec.709 -> Rec.2020, paper white 203 nits, then SMPTE ST 2084.
- float3 c=mul(float3x3(.627404,.329283,.043313,.069097,.919540,.011363,.016391,.088013,.895596),value);
- float3 y=pow(saturate(c*.0203),2610./16384.);
- return pow((3424./4096.+(2413./128.)*y)/(1.+(2392./128.)*y),2523./32.);
 }
 float3 rgb(uint u){return linearize(float3(u&255,(u>>8)&255,(u>>16)&255)/255.);}
 #if GPU_INPUT
@@ -590,11 +584,7 @@ void finish(uint3 tid:SV_DispatchThreadID){
   v+=clamp(delta*gain,max(-limit,-.33*v),limit);
  }
  uint offset=(i.x+i.y*stridePixels)*4;
- if(outputHDR){
-  uint3 c=(uint3)round(1023.*saturate(hdr10(v)));
-  packed.Store(offset,c.x|(c.y<<10)|(c.z<<20)|0xc0000000);
- }else{
-  uint3 c=(uint3)round(saturate(displayRGB(v))*255.);
-  packed.Store(offset,c.x|(c.y<<8)|(c.z<<16)|0xff000000);
- }
+ // DirectComposition and the WebGL fallback consume identical SDR bytes.
+ uint3 c=(uint3)round(saturate(displayRGB(v))*255.);
+ packed.Store(offset,c.x|(c.y<<8)|(c.z<<16)|0xff000000);
 }

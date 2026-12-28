@@ -17,10 +17,10 @@ struct NativeSurface {
  UINT width=0,height=0;
  RECT bounds{};
  float region[4]={};
- DXGI_FORMAT format=DXGI_FORMAT_R8G8B8A8_UNORM;
- bool enabled=false,hdr=false;
- HMONITOR display=nullptr;
- bool panelHDR=false;
+ // One display encoding for windowed, borderless and mixed-monitor setups.
+ static constexpr DXGI_FORMAT format=DXGI_FORMAT_R8G8B8A8_UNORM;
+ static constexpr DXGI_COLOR_SPACE_TYPE colorSpace=DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+ bool enabled=false;
 
  static bool preferNative(){
   const auto flag=_wgetenv(L"HASU_PRESENT");
@@ -41,30 +41,11 @@ struct NativeSurface {
   enabled=false;
   if(layer){layer->SetContent(nullptr);composition->Commit();}
  }
- void monitor(){
-  HMONITOR handle=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
-  if(handle==display&&factory->IsCurrent())return;
+ void open(ID3D12CommandQueue* queue,UINT x,UINT y){
   if(!factory->IsCurrent())check(CreateDXGIFactory2(0,IID_PPV_ARGS(&factory)));
-  display=handle;
-  panelHDR=false;
-  for(UINT a=0;;a++){
-   ComPtr<IDXGIAdapter1> adapter;
-   if(FAILED(factory->EnumAdapters1(a,&adapter)))break;
-   for(UINT n=0;;n++){
-    ComPtr<IDXGIOutput> output;
-    if(FAILED(adapter->EnumOutputs(n,&output)))break;
-    ComPtr<IDXGIOutput6> modern;DXGI_OUTPUT_DESC1 d{};
-    if(FAILED(output.As(&modern))||FAILED(modern->GetDesc1(&d))||d.Monitor!=display)continue;
-    logline("Display: "+std::to_string(d.BitsPerColor)+" bpc, color space "+std::to_string(d.ColorSpace));
-    panelHDR=d.BitsPerColor>=10&&d.ColorSpace==DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
-    return;
-   }
-  }
- }
- void open(ID3D12CommandQueue* queue,UINT x,UINT y,bool wide){
   DXGI_SWAP_CHAIN_DESC1 d={};
   d.Width=x;d.Height=y;d.SampleDesc.Count=1;d.BufferCount=3;
-  d.Format=wide?DXGI_FORMAT_R10G10B10A2_UNORM:DXGI_FORMAT_R8G8B8A8_UNORM;
+  d.Format=format;
   d.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;
   d.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
   d.Scaling=DXGI_SCALING_STRETCH;
@@ -72,31 +53,21 @@ struct NativeSurface {
   ComPtr<IDXGISwapChain1> chain;
   check(factory->CreateSwapChainForComposition(queue,&d,nullptr,&chain));
   ComPtr<IDXGISwapChain3> next;check(chain.As(&next));
-  if(wide){
-   constexpr auto space=DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
-   UINT supported=0;check(next->CheckColorSpaceSupport(space,&supported));
-   if(!(supported&DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT))throw std::runtime_error("Unsupported HDR10 presentation");
-   check(next->SetColorSpace1(space));
-  }
+  // The compute pass writes display-referred sRGB bytes. Let the desktop
+  // compositor handle the destination monitor, just as it does for the HUD.
+  check(next->SetColorSpace1(colorSpace));
   for(UINT j=0;j<3;j++)check(next->GetBuffer(j,IID_PPV_ARGS(front[j].ReleaseAndGetAddressOf())));
   check(layer->SetContent(next.Get()));
-  format=d.Format;hdr=wide;swap=next;width=x;height=y;
+  swap=next;width=x;height=y;
   bounds={};
-  logline("DXGI composition "+std::to_string(x)+"x"+std::to_string(y)+(wide?" HDR10":" SDR"));
+  logline("DXGI composition "+std::to_string(x)+"x"+std::to_string(y)+" SDR RGBA8 Rec.709");
  }
  template<class Retire>
  void prepare(ID3D12CommandQueue* queue,UINT x,UINT y,const float* viewport,Retire retire){
-  monitor();
-  if(!swap||x!=width||y!=height||panelHDR!=hdr){
+  if(!swap||x!=width||y!=height){
    // No front buffer can be replaced while an older list references it.
    if(swap)retire();
-   if(panelHDR){
-    try{open(queue,x,y,true);}
-    catch(const std::exception& e){
-     logline(string("HDR10 not available, using SDR: ")+e.what());
-     panelHDR=false;open(queue,x,y,false);
-    }
-   }else open(queue,x,y,false);
+   open(queue,x,y);
   }
   RECT r={};GetClientRect(hwnd,&r);
   if(!EqualRect(&r,&bounds)||memcmp(region,viewport,sizeof(region))){

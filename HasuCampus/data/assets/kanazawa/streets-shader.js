@@ -322,6 +322,12 @@ vec4 cutout(int k){
  // Compute derivatives before atlas selection. Derivatives of fract(uv) are
  // discontinuous at a tile boundary, even for a smooth surface.
  vec2 dx=dFdx(stMap),dy=dFdy(stMap);
+ // Atlas sprays occupy rows [0,2). Masuho also carries explicit blade
+ // and petal outlines. Reuse this test for their colour and shadow passes.
+ if((k==20||k==51)&&stMap.y>2.){
+  if(k==51&&(wxSeason.x+wxSeason.y<.49||wxLand.x>.19))discard;
+  return vec4(.91,.91,.91,1.);
+ }
  vec4 t=vec4(0.);
  if(k==17||k==19||k==20||k==50||k==51){
   vec2 tile=vec2(mod(floor(stMap.x),2.),float(k==17?0:k==19?1:k==20?2:3));
@@ -728,6 +734,11 @@ void main(){
    vec3 sky=texture(reflector,clamp(u+pert,.004,.996)).rgb;
 
    float fres=.118+.528*pow(1.-facing,3.);
+   // Blue water keeps its hue from the high promenade. Preserve the
+   // warm grazing reflection in the sunset and the night sky.
+   float noonBay=(1.-night)*(1.-dusk)*(1.-wxAir.x)*smoothstep(4.,13.,s);
+   fres*=1.-.35*noonBay;
+   dye=mix(dye,vec3(.024,.319,.695),.37*noonBay);
    c=mix(dye,sky*vec3(.866,.957,1.),fres);
    float hot=max(0.,dot(reflect(d,n),sun));
    vec3 shine=mix(vec3(.911,.938,.968),vec3(1.,.684,.357),dusk);
@@ -856,7 +867,16 @@ void main(){
    vec3 base=mix(dark,lime,q);
    base*=.879+.172*r+.117*smoothstep(.36,.77,r);
    if(k==18)base=mix(base,vec3(1.024,.727,.817)*(.596+.43*q+.082*r),wxSeason.x*.958);
-   if(k==20)base*=mix(.57,.88,1.-fract(stMap.y));
+   if(k==20){
+    if(abs(waterY+14.55)<.01&&wp.x> -14.52&&wp.x<7.12){
+     float tip=clamp((stMap.y>2.?3.-stMap.y:1.-fract(stMap.y)),0.,1.);
+     // Match the sward under the blades. Dark roots, sunlit fine tips,
+     // no hard black rectangle at the bottom of the shorter sprays.
+     vec3 fresh=wxGrass(c*vec3(1.08,.941,1.03));
+     base=fresh*(.825+.201*tip+.145*r)*(.67+.38*light);
+     base+=vec3(.132,.099,.04)*tip*tip*light;
+    }else base*=mix(.57,.88,1.-fract(stMap.y));
+   }
    if(k==51)base=c*(.93+.24*q);
    base*=mix(vec3(.987,1.,.982),vec3(1.22,.869,.637),tw);
    base*=mix(vec3(1.),vec3(.168,.221,.354),night);
@@ -1027,21 +1047,22 @@ void main(){
    // elsewhere retain their individual layout, including clipped edges.
    bool clay=abs(f.x-191./255.)<.001;
    vec2 metric=wp.xz;
-   vec2 course=clay?metric*vec2(1./.209,9.):stMap;
+   vec2 course=clay?metric*vec2(1./.121,1./.226):stMap;
    vec2 da=clamp(fwidth(course),vec2(.0003),vec2(2.));
    float distPx=length(fwidth(metric));
    float fade=1.-smoothstep(.083,.39,max(da.x,da.y));
    vec2 jitter=vec2(noise(metric*13.54),noise(metric*16.22+53.))-.5;
    vec2 q=course+.0029*jitter;
-   q.x+=.5*step(.5,f.x)*mod(floor(q.y),2.);
+   if(clay)q.y+=.5*mod(floor(q.x),2.);
+   else q.x+=.5*step(.5,f.x)*mod(floor(q.y),2.);
    vec2 gap=abs(fract(q+.5)-.5);
-   vec2 width=clay?vec2(.0053,.0099):vec2(.00216,.00251)+vec2(.00075*jitter.x);
+   vec2 width=clay?vec2(.019,.011):vec2(.00216,.00251)+vec2(.00075*jitter.x);
    vec2 line=1.-smoothstep(width-da*.64,width+da*.64,gap);
    float warm=0.;
    if(clay){
     float tone=hash(floor(q)+vec2(12.,31.));
-    c=mix(c,c*mix(vec3(.899,.911,.933),vec3(1.088,1.049,1.025),tone),fade);
-    line*=.141*fade*min(vec2(1.),2.*width/da);
+    c*=vec3(1.,.978,.914)*mix(vec3(1.),mix(vec3(.891,.864,.865),vec3(1.077,1.048,1.014),tone),fade);
+    line*=.326*fade*min(vec2(1.),2.*width/da);
    }else{
     warm=(noise(floor(q)+vec2(6.8,3.1))-.5)*fade;
     line*=.192*min(vec2(1.),2.8*width/da)*(1.-smoothstep(vec2(.013),vec2(.058),da));
@@ -1151,6 +1172,27 @@ void main(){
   }
   case 4: case 5:{
    float px=length(fwidth(uv));
+   #ifdef WALK_FULL_PALETTE
+   if(k==5&&abs(waterY+14.55)<.01&&wp.x> -14.5&&wp.x<7.14){
+    // Fine directional brush strokes under the 3D fringe, in metres.
+    // Fade the two small scales before they can shimmer on the horizon.
+    vec2 g=wp.xz;
+    float patchTone=noise(g*vec2(.669,.334))*.51+noise(g*1.179)*.32+noise(g*3.073)*.17;
+    float tuft=noise(g*vec2(5.2,3.7)+patchTone*2.2);
+    float strokes=.5,seed=.5;
+    if(px<.092){
+     vec2 pull=mat2(.764,.645,-.645,.764)*g;
+     strokes=mix(noise(pull*vec2(19.1,38.5)+tuft*1.633),.5,smoothstep(.013,.057,px));
+     seed=mix(noise(g*81.3+strokes*.72),.5,smoothstep(.006,.025,px));
+    }
+    vec3 turf=mix(vec3(.239,.374,.196),vec3(.483,.557,.244),smoothstep(.129,.865,patchTone));
+    turf+=vec3(.045,.042,.016)*smoothstep(.66,.896,tuft);
+    turf*=1.+.177*(tuft-.5)+.189*(strokes-.5)+.132*(seed-.5);
+    turf+=vec3(.076,.068,.028)*smoothstep(.72,.896,strokes);
+    c=wxGrass(turf);
+    break;
+   }
+   #endif
    float wash=washField(uv),stroke=noise(uv*3.6),dab=noise(uv*14.8);
    float patches=wash*.465+stroke*.316+dab*.219;
    float sand=mix(noise(uv*43.8),.5,smoothstep(.009,.031,px));

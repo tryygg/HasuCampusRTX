@@ -559,6 +559,8 @@ struct Renderer {
    NVSDK_NGX_DLSS_Create_Params cfg={};
    cfg.Feature.InWidth=w;cfg.Feature.InHeight=h;cfg.Feature.InTargetWidth=ow;cfg.Feature.InTargetHeight=oh;
    cfg.Feature.InPerfQualityValue=(w==ow&&h==oh)?NVSDK_NGX_PerfQuality_Value_DLAA:NVSDK_NGX_PerfQuality_Value_MaxQuality;
+   // NGX describes its linear FP16 input here (resolve can reach 1.18).
+   // The display transfer is applied only by finish(), after reconstruction.
    cfg.InFeatureCreateFlags=NVSDK_NGX_DLSS_Feature_Flags_MVLowRes|NVSDK_NGX_DLSS_Feature_Flags_IsHDR;
    begin();auto result=NGX_D3D12_CREATE_DLSS_EXT(cmd.Get(),1,1,&dlss,params,&cfg);submit();
    logline(string(w==ow?"NGX Create DLAA=":"NGX Create DLSS Quality=")+hexcode(result));
@@ -659,7 +661,7 @@ struct Renderer {
   }
   resize(data[0],data[1],data[2],data[3],data[7]!=0);
   auto* header=reinterpret_cast<UINT*>(shared);
-  header[232]=pitch;header[233]=direct&&surface.hdr;header[234]=direct;
+  header[232]=pitch;header[233]=0;header[234]=direct;
   // Persist this with the BLAS, including cache hits and the campus slot.
   header[275]=sc.glass;
   if(sc.glass)memcpy(header+480,&sc.glassGrid,sizeof(sc.glassGrid));

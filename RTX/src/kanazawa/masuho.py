@@ -259,20 +259,133 @@ def bx(z):
     return np.interp(z,PLAN[:,1],PLAN[:,0])
 
 
+# The paths, the flower strip and the cut edge of the turf use exactly the
+# same mitres. In particular no grass can spill onto the six lookout bays.
+BAYS=((-251.,-236.),(-98.,-83.),(-44.,-21.),(1.,20.),(62.,101.),(143.,157.))
+
+
+def brick_edge(z):
+    west=bx(z)-2.35
+    for l,r in BAYS:
+        w=np.clip(np.minimum(z-l,r-z)*.346,0.,1.)
+        west=west*(1.-w)-12.934*w
+    return west
+
+
+def seaside_meadow(b):
+    """A wind-pruned verge. The sea path is lower than the brick promenade."""
+    rng=np.random.default_rng(460900)
+    rand=rng.uniform
+
+    def verge(x,z,radius):
+        return ((x>ROADLINE+.08+radius)&(x<brick_edge(z)-.145-radius)&
+                (abs(z-SOUTH_STAIRS)>1.34)&(abs(z-NORTH_STAIRS)>1.34))
+
+    # Fine bent blades catch highlights at the lip of the slope. Add shallow
+    # banks of softer tufts underneath. The slight local lean is shared, but
+    # the individual sprays change width, heading and height.
+    z=rand(-282.,172.,49326)
+    x=rand(ROADLINE,-8.,len(z))
+    swell=.48+.23*np.sin(1.58*x+.527*z)+.195*np.sin(4.211*x-.889*z)+.156*np.sin(2.6*z+3.161*x)
+    mask=verge(x,z,.069)&(rand(0,1,len(x))<.67+.366*swell)
+    x,z,swell=x[mask],z[mask],swell[mask]
+    n=len(x)
+    h=rand(.052,.144,n)*(.76+.366*swell)
+    width=rand(.071,.166,n)
+    front=norm(np.stack((rand(-1.,1.,n),rand(-.082,.086,n),rand(-1.,1.,n)),1))
+    base=np.stack((x,topography(x)-.015,z),1)
+    tint=col("528848","9bb75f",np.clip(.72*swell+rand(-.186,.386,n),0,1)[:,None])
+    scatter(b,base+(.434*h-.005)[:,None]*Y,width,tint,REED,norm(Y+.19*front),
+            growth=rand(.044,.174,n),front=front,aspect=h*.526/width)
+
+    # Five-vertex, tapered blades with a knee. stMap.y >= 2 selects the
+    # actual geometry in the foliage pass instead of the spray cutout.
+    count=min(n,3172)
+    roots=base[rng.choice(n,count,replace=False)].repeat(6,axis=0)
+    n=len(roots)
+    a=rand(0,tau,n)
+    u=np.stack((np.cos(a),a*0,np.sin(a)),1)
+    v=np.cross(Y,u)
+    roots+=u*rand(.001,.059,(n,1))
+    roots[:,1]=topography(roots[:,0])-.022
+    h=rand(.064,.184,(n,1))
+    lean=u*rand(.13,.69,(n,1))+[.27,0,.069]
+    w=v*rand(.004,.012,(n,1))
+    knee=roots+h*(.56*Y+.33*lean)
+    blades=np.stack((roots-w,roots+w,knee-w*.696,knee+w*.696,roots+h*(Y+lean)),1)
+    faces=(np.arange(n)[:,None]*5+[0,2,1,1,2,3,2,4,3]).reshape(-1,3)
+    t=rand(.0,1.,(n,1))
+    color=col("699b48","b0cf67",t)
+    wet=norm(Y+.296*u).repeat(5,axis=0)
+    uv=np.broadcast_to([[0,3.],[1,3.],[0,2.44],[1,2.44],[.5,2.001]],(n,5,2))
+    b.add(blades,faces,color.repeat(5,axis=0),REED,wet,uv,
+          np.tile([0,0,.057,.057,.163],n),np.tile([.66,.66,.96,.96,1.21],n),group="flora")
+
+    # Small drifts of salt-tolerant flowers. Golden centres, five cupped
+    # petals, separate stems. Blossom visibility follows the live season.
+    z=rand(-281.,171.,1030)
+    x=rand(WEST-.22,-9.64,len(z))
+    good=verge(x,z,.13)
+    clumps=np.repeat(np.stack((x[good],z[good]),1),6,axis=0)
+    p=clumps+rng.normal(0,[.204,.356],clumps.shape)
+    x,z=p.T
+    good=verge(x,z,.035)
+    x,z=x[good],z[good]
+    n=len(x)
+    feet=np.stack((x,topography(x)-.019,z),1)
+    heads=feet+np.stack((rand(-.033,.062,n),rand(.099,.189,n),rand(-.055,.053,n)),1)
+    d=np.array([.0028,0,.0017])
+    stems=np.stack((feet-d,feet+d,heads-d*.52,heads+d*.52),1)
+    faces=(np.arange(n)[:,None]*4+[0,2,1,1,2,3]).reshape(-1,3)
+    b.add(stems,faces,"688b3b",STEM,Y,extra=np.tile([0,0,.049,.049],n),group="branches")
+    a=np.arange(10)*tau/10+rand(0,tau,(n,1))
+    size=rand(.015,.032,(n,1))
+    rad=size*np.tile([1.,.473],5)
+    dx=np.cos(a)*rad;dz=np.sin(a)*rad
+    dy=rad*.48+dx*rand(-.32,.37,(n,1))+dz*rand(-.51,.48,(n,1))
+    ring=np.stack((dx,dy,dz),2)
+    petals=heads[:,None]+np.concatenate((np.zeros((n,1,3)),ring*.266,ring),axis=1)
+    ix=np.arange(10)+1;nx=ix%10+1
+    pattern=np.stack((ix*0,nx,ix,ix,nx,ix+10,nx,nx+10,ix+10),axis=1).ravel()
+    faces=(np.arange(n)[:,None]*21+pattern).reshape(-1,3)
+    palette=A([C(c)for c in ("fffbe2","fff7dd","fffbec","f9d1dd","efb1c6","ffe289")])
+    tone=palette[rng.integers(0,len(palette),n)][:,None].repeat(21,1)
+    tone[:,0]=C("ffb438");tone[:,1:11]=.48*tone[:,1:11]+.52*C("ffd164")
+    b.add(petals,faces,tone,BLOOM,Y,np.broadcast_to([.5,2.51],(n,21,2)),.066,group="flora")
+
+
+def coastal_shelterbelt(b):
+    """Layered evergreen crowns beyond the upper path, open at the stairs."""
+    for j in range(128):
+        z=-304.+4.016*j+U(-1.43,1.43)
+        if abs(z-SOUTH_STAIRS)<6.5:continue
+        x=U(8.55,12.23)
+        # Expose the station approach. Keep the shorter hedges in front.
+        h=U(3.5,6.13)+.812*sin(.127*z)+.363*sin(.272*z)
+        w=U(1.79,3.11)
+        foot=V(x,topography(x)-.31,z)
+        b.rod(foot,foot+[.56,h*.82,.071],.107,"544a38",BARK,m=6)
+        for i in range(3):
+            p=foot+V(U(-.21,.86),h*(.43+.195*i),U(-.79,.79))
+            r=V(w*(1.01-.186*i),h*.293,w*(1.13-.167*i))
+            tint=C(choose(("275e48","3c8052","3d794a","43864c","487f49")))*(.83+.15*i)
+            b.ellipsoid(p,r*.667,tint*.824,PLAIN,8,4,irreg=.148)
+            hedge(b,p,r,tint,.493,BUSH)
+        if j%2==0:
+            p=V(U(6.42,7.68),.405,z+.37)
+            hedge(b,p,[1.33,1.09,1.872],choose(("4f8f49","5f954e","477f48")),.541,BUSH)
+
+
 def boardwalk(b):
     # The brick apron is one manifold ribbon. The shader resolves the mortar
     # at pixel scale; UV rows have the same pitch across every survey join.
-    bays=[(-251.,-236.),(-98.,-83.),(-44.,-21.),(1.,20.),(62.,101.),(143.,157.)]
     sections=np.arange(-283.,177.,8.)
     end=PLAN[-1,1]+1.935
     for a,d in zip(sections,np.minimum(np.r_[sections[1:],end],end)):
         if a>=d:continue
         z_line=np.unique(np.r_[np.linspace(a,d,23),PLAN[(PLAN[:,1]>a)&(PLAN[:,1]<d),1]])
         t,z=np.meshgrid(np.linspace(0,1,14),z_line)
-        west=bx(z)-2.35
-        for l,r in bays:
-            w=np.minimum(1.,np.maximum(0.,np.minimum(z-l,r-z)*.346))
-            west=west*(1.-w)-12.934*w
+        west=brick_edge(z)
         east=bx(z)-.38
         x=west*(1.-t)+east*t
         y=np.full_like(x,.003)
@@ -567,7 +680,7 @@ def dune_life(b):
         else:
             mask=(abs(z-92.)>1.375)&(abs(z+31.5)>1.375)
             if x0<-10.7:
-                for l,r in [(-251.,-236.),(-98.,-83.),(-44.,-21.),(1.,20.),(62.,101.),(143.,157.)]:
+                for l,r in BAYS:
                     mask&=(z<l)|(z>r)
                 mask&=x<bx(z)-2.531
             if x0<0 and x0>-4:mask&=x>bx(z)+3.56
@@ -1847,4 +1960,6 @@ def masuho():
            runway=[-15.611,-19.917,-.091,-.148,SEAWALK],perch=[-10.593,69.319,-.216,-.129,0])
     walk_link(b,[[-70.1,NORTH_STAIRS],[tide_x,tide_z]],b.metadata["views"]["shore"][4],
               b.metadata["views"]["shellbeach"][4])
+    seaside_meadow(b)
+    coastal_shelterbelt(b)
     return b
