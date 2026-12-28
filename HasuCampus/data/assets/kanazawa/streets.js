@@ -1,8 +1,10 @@
+import {motionOutput} from "./walk-motion.js";
 import {readAsset,installMeshes} from "./jobs.js";
 // Each walk owns its own geometry, shadows, water, floor, acoustic anchors and camera.
 // The asset stream is local, metres, little endian. See studio.py for the exporter.
 import {climate} from "../climate.js";
-import {common} from "./park.js";
+import {common,acquireSurface,releaseSurface,parkPaintOptions} from "./park.js";
+import {canopyMaps} from "./grove.js";
 import {makeLightRig} from "./lighting.js";
 import {waterBounds} from "./visibility.js";
 import {attachWeather} from "./weathering.js";
@@ -14,7 +16,7 @@ const uniforms=()=>new Float32Array(80);
 // A shared R8 lattice replaces four analytic hashes per value-noise tap.
 // Each octave keeps its world coordinates, cubic weights and independent scale.
 // Integer coordinates wrap seamlessly. One lookup table serves all walks.
-let latticeTexture,latticeUsers=0;
+let latticeTexture,brushTexture,latticeUsers=0;
 function acquireInk(DataTexture,wrap,linear){
  if(!latticeTexture){
   const n=2048,rows=new Uint8Array(n*n),fract=x=>x-Math.floor(x);
@@ -35,7 +37,10 @@ function acquireInk(DataTexture,wrap,linear){
  return latticeTexture;
 }
 function releaseInk(){
- if(!--latticeUsers){latticeTexture.dispose();latticeTexture=null;}
+ if(!--latticeUsers){
+  latticeTexture.dispose();latticeTexture=null;
+  brushTexture?.dispose();brushTexture=null;
+ }
 }
 function lettering(entries){
  const c=document.createElement("canvas");c.width=c.height=4096;
@@ -215,6 +220,60 @@ function marketLocation(meta){
   return meta.key;
  };
 }
+function programOptions(No,Ze,group,moving,pendant){
+ const defines=group==="water"?{WATER_SURFACE:1}:group==="flora"?{FLORA:1}:group==="cloth"?{NOREN:1}:{};
+ if(pendant)defines.WALK_PENDANT=1;
+ if(group==="tedoriMotion")defines.RIDE=1;
+ const clear=group==="glass"||group==="mist";
+ if(clear)defines.WALK_GLAZING=1;
+ if(moving)defines.TRACK_MOTION=1;
+ return {glslVersion:No,side:Ze,defines,vertexShader:vertex,fragmentShader:surfaceFragment,
+   transparent:clear,depthWrite:!clear};
+}
+// All city bundles contain opaque solids. Start the expensive link while
+// workers still decode them. Then add only the variants in the preview.
+// The cache owns shader programs, never a reference to a worker's meshes.
+export function primeWalkPrograms({Ve,oe,De,No,Ze,un,Vn,Ft,$n,qt},cache,id,packet){
+ if(!Ve.compile||!Ve.extensions.has("KHR_parallel_shader_compile"))return;
+ const pending=new Map();
+ function add(options){
+  // In the walk palette the define set also selects the shader pair.
+  const key=JSON.stringify(options.defines);
+  if(!cache.has(key)&&!pending.has(key))pending.set(key,options);
+ }
+ if(id==="utatsu"){
+  for(let i=0;i<4;i++)add(parkPaintOptions(i,No,Ze));
+ }else{
+  const queue=(group,moving=false,pendant=false)=>add(programOptions(No,Ze,group,moving,pendant));
+  queue("solid");
+  const groups=packet?new Set(packet.chunks.map(c=>c.group)):null;
+  if(groups?.has("branches")||groups?.has("willow")||
+    ["kenrokuen","station","higashi","kazuemachi","omicho","fushin","aquarium","karakuri","ohno","masuho","saigawa","gyokusen"].includes(id))
+   queue("branches",true);
+  if(groups){
+   if(groups.has("flora"))queue("flora",true);
+   if(groups.has("glass")||groups.has("mist"))queue("glass");
+   if(groups.has("water"))queue("water");
+   if(groups.has("cloth"))queue("cloth",true);
+   if(groups.has("tedoriMotion"))queue("tedoriMotion",true);
+   if(packet.packs.some(p=>p.attrs.suspension))queue("solid",true,true);
+  }
+ }
+ if(!pending.size)return;
+ const target=new un(1,1,{type:Vn,depthBuffer:false}),dummy=new qt(),phase=new $n();
+ const old=Ve.getRenderTarget(),created=new Map();
+ try{
+  for(const [key,options] of pending){
+   const mat=new De(options);
+   mat.forceSinglePass=true;created.set(key,mat);phase.add(new Ft(dummy,mat));
+  }
+  Ve.setRenderTarget(target);Ve.compile(phase,oe);
+  for(const [key,mat] of created)cache.set(key,mat);
+ }catch(e){
+  for(const mat of created.values())mat.dispose();
+  throw e;
+ }finally{Ve.setRenderTarget(old);dummy.dispose();target.dispose();}
+}
 export function createWalk({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,Ft:Mesh,hn,bn,un,qt:Geometry,Jt:Attribute,zi,De,xs,$i,pe,Vn,No,Ze,Ve,Pi,oe,zo,en,Bn},destination){
  const id=destination==="maki"||destination==="hirai"?"omicho":destination;
  let stops,location,active=destination;
@@ -225,22 +284,30 @@ export function createWalk({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
  }
  const tiles=waterBounds(),viewProjection=new Nt();
  const scene=new $n(),materials=new Map(),textures=[],meshes=[],water=[];
+ const maps=canopyMaps(en,Bn);
  scene.name="Kanazawa / "+id;scene.userData.localLighting=true;
- const shadow=new un(4096,4096,{depthTexture:new xs(4096,4096,$i)});
- const surface=new un(2,2,{type:Vn,depthTexture:new xs(2,2,$i),minFilter:pe,magFilter:pe});
+ // Only the depth attachment is sampled. RedFormat keeps the unused
+ // colour target at 1 byte per texel while preserving the 4096² depth map.
+ const shadow=new un(4096,4096,{format:1028,depthTexture:new xs(4096,4096,$i)});
+ const surface=acquireSurface(un,Vn,xs,$i,pe);
  const mirror=new un(2,2,{type:Vn,minFilter:pe,magFilter:pe});
  const sun=new X(),lightMatrix=new Nt(),waterVP=new Nt(),target=new X(),reflected=oe.clone();
  const sceneMode={kenrokuen:1,station:2,kazuemachi:3,higashi:4,omicho:5}[id]??6;
- const shared={...climate.uniforms,sun:se(sun),dusk:se(0),night:se(0),dawn:se(0),clock:se(0),relief:se(shadow.depthTexture),
+ const shared={...climate.uniforms,walkLife:se(1),sun:se(sun),dusk:se(0),night:se(0),dawn:se(0),clock:se(0),relief:se(shadow.depthTexture),
   lightMatrix:se(lightMatrix),waterVP:se(waterVP),reflector:se(null),bark:se(null),lettering:se(null),foliage:se(null),sprays:se(null),
   brushes:se(null),jets:se(null),lampPos:se(uniforms()),lampInk:se(uniforms()),reflectPass:se(0),waterY:se(0),shadowSize:se(1),localMist:se(.0035),
   roomMin:se(new Float32Array(32)),roomMax:se(new Float32Array(32)),roomCount:se(0),
+  // Materials created by warmShaders copy the uniform keys before the
+  // decoder finishes. Retain the same slots when the contact atlas arrives.
+  tableContact:se(null),tableAreas:se(new Float32Array(8)),tableCoords:se(new Float32Array(8)),
   inkNoise:se(acquireInk(hn,Bn,pe)),roomLight:se(new X(1,.94,.87)),sceneMode:se(sceneMode),waterTint:se(new X(.104,.318,.254))};
 
- // Only these walks have opaque procedural motion. Depth, mirror and
- // ordinary browser passes leave motionFrame.w at zero.
- const tracked=["tedori","aquarium","karakuri","ohno","masuho"].includes(id);
+ // Only the faster moving exhibits require a separate silhouette history.
+ // Wind and hanging fixtures reuse the ordinary input planes and velocities.
+ const silhouettes=["tedori","aquarium","karakuri","ohno","masuho"].includes(id);
+ let tracked=silhouettes;
  shared.motionFrame=se(new Float32Array(4));
+ shared.motionWind=se(new Float32Array(4));
  shared.motionClip=se(new Nt());
  const rays=se(new Nt()),eye=se(new Nt());
  attachWeather(scene,shared);
@@ -253,13 +320,15 @@ export function createWalk({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
  `,{...shared,rays,eye});
  const skyMesh=new Mesh(new bn(2,2),skyMat);skyMesh.renderOrder=-1000;skyMesh.frustumCulled=false;skyMesh.userData.noShadow=true;scene.add(skyMesh);
  const post=new $n(),quad=new Uo();
- const finalMat=Ar(`
+ const finalMat=Ar(motionOutput+`
   uniform highp sampler2D beauty;
-  uniform vec4 motionFrame;
   uniform float dusk,night;
   void main(){
     vec2 pixel=1./vec2(textureSize(beauty,0));
-    vec3 c=texture(beauty,st).rgb;
+    // Beauty and the output viewport have identical dimensions. One exact
+    // centre sample carries both the colour and the unfiltered half code.
+    vec4 centre=texelFetch(beauty,ivec2(gl_FragCoord.xy),0);
+    vec3 c=centre.rgb;
     vec3 glow=vec3(0.);
     vec3 soft=vec3(0.);
     for(int i=0;i<8;i++){
@@ -271,43 +340,40 @@ export function createWalk({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
     c=mix(c,soft*.125,.43)+glow*(.026+.016*night);
     c*=1.015-.122*dot(st-.5,st-.5);
     c=mix(c,vec3(1.)-.154*exp(-(c-.846)*5.8),smoothstep(.81,.97,c));
-    float a=1.;
-    if(motionFrame.w>.5){
-      float tag=texelFetch(beauty,ivec2(gl_FragCoord.xy),0).a;
-      if(tag<0.)a=float(132u+(packHalf2x16(vec2(-tag,0.))-1024u)/246u)/255.;
-      if(tag>=2.)a=float(9u+(packHalf2x16(vec2(tag,0.))-16384u)/123u)/255.;
-    }
-    o=vec4(c,a);
+    o=vec4(c,presentAlpha(centre.a));
   }
  `,{beauty:se(surface.texture),motionFrame:shared.motionFrame,dusk:shared.dusk,night:shared.night});
  const screen=new Mesh(new bn(2,2),finalMat);screen.frustumCulled=false;post.add(screen);
 
  let rideShadow=-1,meta,lightCam,time="day",floorAt,covered,dirty=true,lost=-1,winter=false,freed=false;
- function material(group,moving){
-  const key=moving?group+"-motion":group;
+ function material(group,moving,pendant=false){
+  // These use the same single-pass shader and uniforms. The renderer
+  // visits their ranges in the original, transparent sort order.
+  if(id==="omicho"&&group==="mist")group="glass";
+  const key=pendant?group+"-pendant":moving?group+"-motion":group;
   if(materials.has(key))return materials.get(key);
-  const defines=group==="water"?{WATER_SURFACE:1}:group==="flora"?{FLORA:1}:group==="cloth"?{NOREN:1}:{};
-  const layer=group==="print"?2:group==="branches"||group==="willow"?1:group==="cloth"?3:0;
-  const options={glslVersion:No,side:Ze,defines,vertexShader:vertex,uniforms:{...shared,inkLayer:se(layer)}};
-  if(group==="tedoriMotion")defines.RIDE=1;
-  const clear=group==="glass"||group==="mist";
-  const mat=new De({...options,defines:moving?{...defines,TRACK_MOTION:1}:defines,fragmentShader:surfaceFragment,transparent:clear,depthWrite:!clear});
+  const layer=group==="print"?2:group==="branches"||group==="willow"?1:group==="cloth"?3:group==="winter"&&id==="kenrokuen"?4:0;
+  const uniforms={...shared,inkLayer:se(layer)};
+  const mat=new De({...programOptions(No,Ze,group,moving,pendant),uniforms});
   mat.forceSinglePass=true;
   if(!["water","glass","glow","print","mist"].includes(group)){
-   mat.userData.depth=new De({...options,fragmentShader:depthFragment});
+   mat.userData.depth=new De({...programOptions(No,Ze,group,false,pendant),uniforms,fragmentShader:depthFragment});
   }
+  if(moving)tracked=true;
   materials.set(key,mat);
   return mat;
  }
+ let releaseMesh;
  function unpack(packet){
   meta=packet.meta;
-  prepareSurfaces(packet,shared,textures,hn,pe,se);
+  prepareSurfaces(packet,shared,textures,hn,pe);
   stops=marketStops(meta);
   location=marketLocation(meta);
   if(!selectStop(destination))throw Error("Unknown walk entry "+destination);
-  installMeshes(packet,Geometry,Attribute,(g,group)=>{
-   let moving=group==="tedoriMotion"||(id==="aquarium"&&group==="glow");
-   if(tracked&&group==="solid"&&!g.userData.runs){
+  releaseMesh=installMeshes(packet,Geometry,Attribute,(g,group)=>{
+   let moving=group==="tedoriMotion"||(id==="aquarium"&&group==="glow")||
+    group==="flora"||group==="branches"||group==="willow"||group==="cloth"||(group==="winter"&&id==="kenrokuen");
+   if(silhouettes&&group==="solid"&&!g.userData.runs){
     // Non-rigid ranges stay separate in the packet. Limit the heavier
     // shader to chunks containing clockwork, fishing floats or turbine blades.
     const ink=g.attributes.ink.array;
@@ -315,8 +381,21 @@ export function createWalk({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
      const k=ink[i];
      if((k>=112&&k<=116)||k===118){moving=true;break;}
     }
+   }else if(group==="solid"&&(id==="fushin"||id==="station")){
+    // These two tags also occur in indexed packets shared with static
+    // geometry. Inspect the actual draw range once during asset unpack.
+    const ink=g.attributes.ink.array,ix=g.index.array;
+    const start=g.drawRange.start,end=Math.min(ix.length,start+g.drawRange.count);
+    for(let j=start;j<end;j+=3){
+     const k=ink[ix[j]*4+3];
+     if(k===55||k===87){moving=true;break;}
+    }
    }
-   const mesh=new Mesh(g,material(group,moving));
+   const pendant=!!g.attributes.suspension;
+   const mesh=new Mesh(g,material(group,moving||pendant,pendant));
+   if(pendant){mesh.userData.pendant=true;g.boundingSphere.radius+=.062;}
+   if(group==="winter"&&id==="kenrokuen")g.boundingSphere.radius+=.022;
+   if(group==="mist"&&g.attributes.ink.array[g.index.array[g.drawRange.start]*4+3]===121)mesh.userData.coldMist=true;
    mesh.name=id+" / "+group;
    mesh.userData.group=group;
    mesh.userData.noShadow=["water","flora","willow","mist","glass","print","cloth","winter","glow","far"].includes(group);
@@ -330,26 +409,53 @@ export function createWalk({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
    meshes.push(mesh);scene.add(mesh);
   });
  }
- function texture(key,tile,repeat=false){
+ function texture(key,tile){
   const t=tile instanceof HTMLCanvasElement?new zo(tile):new en(tile);
-  textures.push(t);
-  if(repeat)t.wrapS=t.wrapT=Bn;
+  if(key!=="brushes")textures.push(t);
   t.anisotropy=key==="lettering"?12:4;
   t.flipY=false;t.needsUpdate=true;
-  shared[key].value=t;
+  return t;
+ }
+ function warmShaders(){
+  if(!Ve.compile||!Ve.extensions.has("KHR_parallel_shader_compile"))return;
+  // Let the driver link the heavier variants during the worker job. No
+  // scene attachment, texture uploads or synchronous link-status queries.
+  const dummy=new Geometry(),programs=new $n(),seen=new Set();
+  function add(m){
+   if(!m||seen.has(m))return;
+   seen.add(m);programs.add(new Mesh(dummy,m));
+  }
+  const solids=material("solid",false);
+  add(solids);add(solids.userData.depth);add(skyMat);
+  if(["station","higashi","omicho","kazuemachi","masuho","saigawa"].includes(id))add(material("glass",false));
+  if(["station","kenrokuen","higashi","omicho","kazuemachi","masuho","saigawa","gyokusen"].includes(id)){
+   add(material("flora",true));add(material("branches",true));
+  }
+  if(["higashi","omicho","kazuemachi","masuho","saigawa"].includes(id))add(material("cloth",true));
+  if(["higashi","omicho"].includes(id))add(material("solid",true,true));
+  if(["kenrokuen","kazuemachi","masuho","saigawa","gyokusen","ice"].includes(id))add(material("water",false));
+  const old=Ve.getRenderTarget();
+  try{
+   Ve.setRenderTarget(surface);Ve.compile(programs,oe,scene);
+   Ve.setRenderTarget(null);Ve.compile(post,quad);
+  }finally{Ve.setRenderTarget(old);dummy.dispose();}
  }
  async function load(){
+  const start=performance.now(),timing=scene.userData.preparation={};
   const fetchMesh=async()=>{
    const data=await readAsset(assets("kanazawa/"+id+".bin"),"walk",id,fastDraw);
+   timing.decode=performance.now()-start;
    if(!freed)unpack(data);
+   timing.mesh=performance.now()-start-timing.decode;
   };
-  await Promise.all([fetchMesh(),...[["bark","bark.c695b8390e"],["foliage","leafmass.11bc6dfbdd"],["sprays","leafspray.2015d28267"]].map(async ([key,path])=>{
-   const image=new Image();image.src=assets(path+".webp");await image.decode();
-   if(!freed)texture(key,image,key==="bark");
-  })]);
+  const loading=Promise.all([maps.load(),fetchMesh()]);
+  warmShaders();
+  const [tiles]=await loading;
   if(freed)return;
-  if(meta.signs.length)texture("lettering",lettering(meta.signs));
-  if(materials.has("flora"))texture("brushes",brushAtlas());
+  shared.bark.value=tiles.bark;shared.foliage.value=tiles.leafMass;shared.sprays.value=tiles.leafSpray;
+  if(meta.signs.length)shared.lettering.value=texture("lettering",lettering(meta.signs));
+  if(materials.has("flora")||materials.has("flora-motion"))
+   shared.brushes.value=brushTexture??=texture("brushes",brushAtlas());
   const rooms=meta.interiors??[];
   if(rooms.length>8)throw Error("Too many room volumes "+id);
   shared.roomCount.value=rooms.length;
@@ -372,6 +478,7 @@ export function createWalk({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
   scene.userData.lightingUniforms=shared;
   scene.userData.sounds=soundMap(id,meta,wood,covered);
   changeTime(meta.sun);
+  timing.prepare=performance.now()-start;
   // Queue all programs together. KHR_parallel_shader_compile lets the page
   // continue to receive input while the driver builds its first cached variant.
   if(Ve.compileAsync&&Ve.extensions.has("KHR_parallel_shader_compile")){
@@ -381,6 +488,7 @@ export function createWalk({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
    finally{Ve.setRenderTarget(old);}
    await preparing;
   }
+  timing.ready=performance.now()-start;
  }
  let display,stamp="";
  function hourDisplay(){
@@ -390,7 +498,7 @@ export function createWalk({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
   if(message===stamp)return;
   if(!display){
    display=document.createElement("canvas");display.width=140;display.height=26;
-   texture("jets",display);
+   shared.jets.value=texture("jets",display);
   }
   const ctx=display.getContext("2d");
   ctx.clearRect(0,0,140,26);ctx.fillStyle="#fff";
@@ -439,6 +547,30 @@ export function createWalk({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
  function skyCamera(cam){
   rays.value.copy(cam.projectionMatrixInverse);eye.value.copy(cam.matrixWorld);
  }
+ // Keep the original projection and resolution. The scissor is rounded
+ // outwards with a guard for bilinear taps, jitter and the *largest*
+ // refraction offset of each shader, including the two storm ripples.
+ const clipWindow=new Float64Array(4);
+ function mirrorWindow(){
+  const w=mirror.width,h=mirror.height,coast=id==="masuho";
+  const uv=scene.userData.fullMirror?null:tiles.footprint(viewProjection,waterVP,coast?.22:0);
+  let a=0,b=0,c=w,d=h;
+  if(uv){
+   const rain=shared.wxAir.value[2],wind=shared.wxWind.value[2];
+   const crest=1.09*(1.105+.44*Math.abs(wind)+.77*Math.abs(rain))+2*Math.abs(rain);
+   const px=coast?.083:id==="ice"?.01:crest*.0057;
+   const py=coast?.154:id==="ice"?.016:crest*.0095;
+   a=Math.max(0,Math.floor((uv[0]-px)*w)-3);b=Math.max(0,Math.floor((uv[1]-py)*h)-3);
+   c=Math.min(w,Math.ceil((uv[2]+px)*w)+3);d=Math.min(h,Math.ceil((uv[3]+py)*h)+3);
+   if(!(c>a&&d>b)){a=b=0;c=w;d=h;}
+  }
+  mirror.scissorTest=!!(a||b||c<w||d<h);mirror.scissor.set(a,b,c-a,d-b);
+  // NDC limits also allow the native multi-draw path to skip geometry
+  // outside this window, without applying a view offset to the camera.
+  clipWindow[0]=2*a/w-1;clipWindow[1]=2*b/h-1;clipWindow[2]=2*c/w-1;clipWindow[3]=2*d/h-1;
+  reflected.userData.waterClip=mirror.scissorTest?clipWindow:null;
+  scene.userData.mirrorFraction=(c-a)*(d-b)/(w*h);
+ }
  function reflect(w,h){
   mirror.setSize(Math.ceil(w*.768),Math.ceil(h*.768));
   reflected.copy(oe,false);
@@ -453,6 +585,7 @@ export function createWalk({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
   target.add(reflected.position);
   reflected.up.set(0,-1,0);reflected.lookAt(target);reflected.updateMatrixWorld(true);
   waterVP.multiplyMatrices(reflected.projectionMatrix,reflected.matrixWorldInverse);
+  mirrorWindow();
   skyCamera(reflected);
   shared.reflectPass.value=1;shared.reflector.value=null;
   for(const m of water)m.visible=false;
@@ -474,6 +607,12 @@ export function createWalk({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
    }
    const w=Pi.width,h=Pi.height;
    shared.clock.value=performance.now()*.0001;
+   const life=+(globalThis.__hasuLife!==false);
+   if(life!==shared.walkLife.value){
+    shared.walkLife.value=life;
+    for(const mesh of meshes)if(mesh.userData.coldMist)mesh.visible=!!life;
+    dirty=true;
+   }
    surface.setSize(w,h);oe.updateMatrixWorld(true);lights();hourDisplay();
    // Keep the 4096px sunlight pass centred on long walks and riverbanks.
    // Snap by whole cells and keep a dead band so light never crawls at rest.
@@ -491,11 +630,12 @@ export function createWalk({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
    if(dirty)cast();
    // Don't render a full reflected city when the river is behind the eye.
    const visibleWater=water.length&&tiles.visible(viewProjection.multiplyMatrices(oe.projectionMatrix,oe.matrixWorldInverse));
+   scene.userData.mirrorFraction=0;
    scene.userData.surfaceMotion=(!!visibleWater&&id!=="ice")||id==="tedori"||id==="aquarium"||id==="karakuri"||id==="ohno"||id==="masuho";
    if(visibleWater)reflect(w,h);
    skyCamera(oe);
    Ve.setRenderTarget(surface);Ve.clear();
-   if(tracked)native?.motion?.(scene,shared,materials);
+   if(tracked)native?.motion?.(scene,shared,materials,silhouettes);
    campusPrecipitation(Ve,scene,oe,"park");
    native?.record(scene,surface.depthTexture,surface.texture);
    Ve.setRenderTarget(null);Ve.clear();Ve.render(post,quad);
@@ -511,13 +651,14 @@ export function createWalk({fastDraw=false,campusPrecipitation,Ar,se,X,Nt,$n,Uo,
  }
  function dispose(){
   if(freed)return;
-  freed=true;releaseInk();
+  freed=true;releaseInk();maps.dispose();
   for(const m of [...meshes,skyMesh,screen])m.geometry.dispose();
   for(const mat of [...materials.values(),skyMat,finalMat]){
    mat.userData.depth?.dispose();mat.dispose();
   }
   for(const t of textures)t.dispose();
-  shadow.dispose();surface.dispose();mirror.dispose();
+  shadow.dispose();releaseSurface();mirror.dispose();
+  releaseMesh?.();
  }
  return {get id(){return active},get location(){return location},selectStop,load,render,withSun,floor:(x,z,feet)=>floorAt(x,z,feet),roof:(x,z,feet)=>covered(x,z,feet),dispose,scene,changeTime,
   get time(){return time},get pose(){return stops.get(active).pose},get fov(){return stops.get(active).fov},get far(){return meta.far},

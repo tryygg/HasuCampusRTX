@@ -7,6 +7,7 @@ const verify={
    if(verify.frames>=12){
      verify.ms.push(t-verify.t);
      if(typeof costInfo!=="undefined")verify.io.push(costInfo.slice());
+     if(f32[276]>0)verify.gpu.push(f32.slice(276,280));
    }
    verify.t=t;
    if(++verify.frames>=12+verify.n){
@@ -14,7 +15,11 @@ const verify={
     log("SCHED "+verify.step.name+" "+verify.ms.slice(0,38).map(x=>x.toFixed(1)));const xs=verify.ms.sort((a,b)=>a-b);
     const avg=xs.reduce((s,x)=>s+x,0)/xs.length;
     const cost=verify.io.length?verify.io[0].map((_,i)=>+(verify.io.reduce((s,v)=>s+v[i],0)/verify.io.length).toFixed(2)):[];
-    log("BENCH "+verify.step.name+" count="+xs.length+" mean="+avg.toFixed(2)+"ms median="+xs[(xs.length*.5)|0].toFixed(2)+"ms P95="+xs[(xs.length*.95)|0].toFixed(2)+"ms fps="+(1000/avg).toFixed(1)+" cost "+JSON.stringify(cost));
+    const gpu=verify.gpu.length?Array.from({length:4},(_,i)=>{
+     const data=verify.gpu.map(row=>row[i]).sort((a,b)=>a-b);
+     return +data[data.length>>1].toFixed(3);
+    }):[];
+    log("BENCH "+verify.step.name+" count="+xs.length+" mean="+avg.toFixed(2)+"ms median="+xs[(xs.length*.5)|0].toFixed(2)+"ms P95="+xs[(xs.length*.95)|0].toFixed(2)+"ms fps="+(1000/avg).toFixed(1)+" cost "+JSON.stringify(cost)+" GPU ms [light,resolve,NGX,output] "+JSON.stringify(gpu));
     if(verify.png)send("snap:"+verify.label+"-"+verify.step.name+","+canvas.toDataURL("image/png").split(",")[1]);
     setTimeout(verify.next,145);
    }
@@ -68,7 +73,7 @@ const verify={
    await new Promise(r=>setTimeout(r,230));
    if(row.pose)Rd(row.pose);
    if(row.view)Rd(kanazawa.views[row.view]);
-   verify.frames=0;verify.t=0;verify.ms=[];verify.io=[];verify.yaw=pn;verify.last=-1;
+   verify.frames=0;verify.t=0;verify.ms=[];verify.io=[];verify.gpu=[];verify.yaw=pn;verify.last=-1;
    me=true;verify.go=true;
   }catch(e){log("FAIL "+e.stack);send("exit");}
  }

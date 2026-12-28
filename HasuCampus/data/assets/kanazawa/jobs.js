@@ -19,9 +19,13 @@ function install(){
   }catch(e){self.postMessage({error:String(e.stack||e)});}
  };
 }
+function releaseSource(){
+ if(!live&&source){URL.revokeObjectURL(source);source=null;}
+}
 function pump(){
  while(queue.length){
   const job=queue[0];
+  if(job.signal?.aborted){queue.shift();job.resolve(null);continue;}
   if(disabled){
    queue.shift();job.runLocal();continue;
   }
@@ -29,20 +33,32 @@ function pump(){
   let worker=idle.pop();
   if(!worker){
    try{
-    source??=URL.createObjectURL(new Blob([grassRuns.toString(),"\n",compute.toString(),"\n(",install.toString(),")();"],{type:"text/javascript"}));
+    source??=URL.createObjectURL(new Blob([grassRuns.toString(),"\n",fitDisplays.toString(),"\n",compute.toString(),"\n(",install.toString(),")();"],{type:"text/javascript"}));
     worker=new Worker(source,{name:"Hasu assets"});live++;
    }catch{disabled=true;continue;}
   }
   queue.shift();
   clearTimeout(worker.expiry);
-  const release=()=>{
+  // An unclaimed hover must not occupy a worker and hundreds of MB while
+  // the player travels elsewhere. Claimed previews leave the map before
+  // being awaited, so trimming it cannot terminate a real visit.
+  const detach=()=>{
    worker.onmessage=worker.onerror=worker.onmessageerror=null;
+   job.signal?.removeEventListener("abort",cancel);
+  };
+  const cancel=()=>{
+   detach();worker.terminate();live--;
+   job.resolve(null);pump();
+  };
+  job.signal?.addEventListener("abort",cancel,{once:true});
+  const release=()=>{
+   detach();
    idle.push(worker);
    worker.expiry=setTimeout(()=>{
     const i=idle.indexOf(worker);
     if(i<0)return;
     idle.splice(i,1);live--;worker.terminate();
-    if(!live&&source){URL.revokeObjectURL(source);source=null;}
+    releaseSource();
    },45000);
    pump();
   };
@@ -52,27 +68,145 @@ function pump(){
    else job.resolve(data.output);
   };
   worker.onerror=worker.onmessageerror=e=>{
-   e.preventDefault();worker.terminate();live--;disabled=true;
+   e.preventDefault();detach();worker.terminate();live--;disabled=true;
    job.runLocal();pump();
   };
   try{worker.postMessage(job.data,job.transfer);}
-  catch{worker.terminate();live--;disabled=true;job.runLocal();}
+  catch{detach();worker.terminate();live--;disabled=true;job.runLocal();}
  }
+ releaseSource();
 }
-export function processAsset(data,transfer=[],retry=()=>data){
+export function processAsset(data,transfer=[],retry=()=>data,signal){
  return new Promise((resolve,reject)=>{
-  const runLocal=()=>Promise.resolve().then(retry).then(compute).then(resolve,reject);
-  queue.push({data,transfer,runLocal,resolve});pump();
+  // Only a requested visit may fall back to decoding on the UI thread.
+  const runLocal=()=>signal?resolve(null):Promise.resolve().then(retry).then(compute).then(resolve,reject);
+  queue.push({data,transfer,runLocal,resolve,signal});pump();
  });
 }
+// A preview is consumed exactly once. Replanting, drawing and staging for
+// D3D12 can mutate the decoded arrays. Never hand them to two live scenes.
+const previews=new Map();
+let hint="",expires=0;
+export function trimPreviews(keep="",dropIdle=false){
+ if(dropIdle){
+  // An idle isolate may still own the previous inflate buffers. Real jobs
+  // and previews already claimed by the loading screen are never interrupted.
+  while(idle.length){
+   const worker=idle.pop();
+   clearTimeout(worker.expiry);worker.terminate();live--;
+  }
+  releaseSource();
+ }
+ if(keep&&keep===hint)return;
+ clearTimeout(expires);
+ for(const item of previews.values())item.control.abort();
+ previews.clear();hint="";
+}
+export function previewAsset(place,url,kind,id,batch){
+ if(disabled||globalThis.navigator?.connection?.saveData)return;
+ trimPreviews(place);hint=place;
+ if(previews.has(url))return previews.get(url).result;
+ clearTimeout(expires);expires=setTimeout(trimPreviews,20000);
+ const control=new AbortController();
+ // Failed speculative requests must never break a later real visit.
+ const result=loadAsset(url,kind,id,batch,control.signal).catch(()=>null);
+ previews.set(url,{control,result,kind,batch,id});
+ return result;
+}
 export async function readAsset(url,kind,id,batch){
+ const item=previews.get(url);
+ if(item&&item.kind===kind&&item.id===id&&!!item.batch===!!batch){
+  previews.delete(url);
+  const data=await item.result;
+  if(data)return data;
+ }
+ return loadAsset(url,kind,id,batch);
+}
+async function loadAsset(url,kind,id,batch,signal){
  async function get(){
-  const res=await fetch(url);
-  if(!res.ok)throw Error(id+" "+res.status);
-  return {kind,id,batch,compressed:await res.arrayBuffer()};
+  async function bytes(path){
+   const res=await fetch(path,signal?{signal,priority:"low"}:undefined);
+   if(!res.ok)throw Error(id+" "+res.status);
+   return res.arrayBuffer();
+  }
+  const tagged=kind==="walk"&&(id==="higashi"||id==="omicho");
+  const [compressed,fittings]=await Promise.all([bytes(url),tagged?
+    bytes(new URL(id+"-attachments.bin",url)).catch(()=>null):null]);
+  return {kind,id,batch,compressed,fittings};
  }
  const task=await get();
- return processAsset(task,[task.compressed],get);
+ if(signal?.aborted)return null;
+ return processAsset(task,[task.compressed],get,signal);
+}
+
+// A tiny index from bake_fittings.mjs identifies the original lanterns
+// and price cards, including their lettering. Split only those faces into
+// two small draws. The remaining street keeps its static batched shader.
+function fitDisplays(plan,chunks,bounds){
+ const keep=[],parts=new Map();
+ for(const [n,ranges] of plan.parts){
+  const old=chunks[n],ix=old.ix;
+  if(old.group!=="solid"&&old.group!=="print")throw Error("Unexpected fixture material");
+  let part=parts.get(old.group);
+  if(!part){
+   part={group:old.group,ix:[],attrs:{position:[],uv:[],normal:[],ink:[],detail:[],suspension:[]}};
+   parts.set(old.group,part);
+  }
+  let start=0,take=0;
+  const used=new Map();
+  for(const [first,count,id] of ranges){
+   const anchor=plan.pivots[id];
+   if(first<start||first%3||count%3||count<=0||first+count>ix.length||anchor?.length!==4)
+    throw Error("Invalid fixture range");
+   for(let t=first;t<first+count;t++){
+    const v=ix[t];let h=used.get(v);
+    if(h===undefined){
+     h=part.attrs.position.length/3;used.set(v,h);
+     for(const name in old.attrs){
+      const input=old.attrs[name],width=input.length/old.n;
+      for(let k=0;k<width;k++)part.attrs[name].push(input[v*width+k]);
+     }
+     part.attrs.suspension.push(...anchor);
+    }
+    part.ix.push(h);
+   }
+   start=first+count;take+=count;
+  }
+  const index=new ix.constructor(ix.length-take);
+  let at=0;start=0;
+  for(const [first,count] of ranges){
+   index.set(ix.subarray(start,first),at);at+=first-start;start=first+count;
+  }
+  index.set(ix.subarray(start),at);keep.push([old,index]);
+ }
+ const inserts=[];
+ function append(group,attrs,index){
+  const data={position:new Float32Array(attrs.position),normal:new Int8Array(attrs.normal),
+   uv:new Float32Array(attrs.uv),ink:new Uint8Array(attrs.ink),detail:new Uint8Array(attrs.detail)};
+  if(attrs.suspension)data.suspension=new Float32Array(attrs.suspension);
+  inserts.push({group,n:data.position.length/3,ix:new Uint32Array(index),attrs:data,
+    rigid:false,bounds:bounds(data.position)});
+ }
+ for(const part of parts.values())append(part.group,part.attrs,part.ix);
+ if(plan.trays.length){
+  // Two crossing low veils per seafood tray. They stay below the labels
+  // and use the same translucent pass as the hot broth across the aisle.
+  const fog={position:[],normal:[],uv:[],ink:[],detail:[]},index=[];
+  for(const [i,[x,y,z,nx,nz]] of plan.trays.entries())for(const s of [-1,1]){
+   const v=fog.position.length/3;
+   for(const b of [0,1])for(const a of [-.5,.5]){
+    const depth=.23*s*a+.06*s;
+    fog.position.push(x+.55*a*nz+depth*nx,y-.017+.152*b-.19*depth,z-.55*a*nx+depth*nz);
+    fog.normal.push(0,127,0);fog.uv.push(a+.5,b);
+    fog.ink.push(206,233,248,121);fog.detail.push((i*83+47*s)&255,255);
+   }
+   index.push(v,v+1,v+2,v+2,v+1,v+3);
+  }
+  append("mist",fog,index);
+ }
+ // No mutation before every range has passed validation.
+ for(const [part,ix] of keep)part.ix=ix;
+ chunks.push(...inserts);
 }
 
 // The opaque lawn and its wind-bent grass. A cell owns whole triangles,
@@ -153,13 +287,34 @@ async function compute(task){
    w/=2;h/=2;src=next;
   }
  }
- const stream=new Blob([task.compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
- const bytes=await new Response(stream).arrayBuffer();
+ const {compressed}=task;
+ const stream=new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
+ const trailer=ArrayBuffer.isView(compressed)
+    ?new DataView(compressed.buffer,compressed.byteOffset+compressed.byteLength-8,8)
+    :new DataView(compressed,compressed.byteLength-8,8);
+ const lengthHint=trailer.getUint32(4,true);
+ let bytes;
+ if(lengthHint>=4*1024*1024&&lengthHint<=256*1024*1024){
+  // Large single-member assets: stream straight into the final planar
+  // buffer. Do not retain an extra joined Response while decoding vertices.
+  const reader=stream.getReader(),output=new Uint8Array(lengthHint);
+  let at=0;
+  try{
+   for(;;){
+    const {done,value}=await reader.read();
+    if(done)break;
+    output.set(value,at);at+=value.length;
+   }
+  }finally{reader.releaseLock();}
+  if(at!==lengthHint)throw Error("Incomplete decompression "+task.id);
+  bytes=output.buffer;
+ }else bytes=await new Response(stream).arrayBuffer();
  if(task.kind==="raw")return bytes;
  const length=new DataView(bytes).getUint32(0,true);
  const meta=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,4,length)));
  let offset=4+length;
  const chunks=[],summit=task.kind==="utatsu"?[]:null;
+ const batches=new Map();
  function bounds(p){
   let x=Infinity,y=x,z=x,X=-x,Y=-x,Z=-x;
   for(let i=0;i<p.length;i+=3){
@@ -184,6 +339,34 @@ async function compute(task){
   offset=(offset+3)&~3;
   return ix;
  }
+ if(task.kind==="grove"){
+  // Grove sectors can contain odd vertex counts. The planar UV stream
+  // following the byte normals is then not aligned to a ushort boundary.
+  const groups=[];
+  for(const [layer,n,count] of meta.groups){
+   const v=take(Int16Array,3*n),ns=take(Int8Array,3*n);
+   let st;
+   if(offset&1){st=new Uint16Array(bytes.slice(offset,offset+4*n));offset+=4*n;}
+   else st=take(Uint16Array,2*n);
+   const col=take(Uint8Array,4*n),bend=take(Uint8Array,2*n);
+   const position=new Float32Array(n*3),normal=new Int8Array(n*3);
+   const uv=new Float32Array(n*2),ink=new Uint8Array(n*4),growth=new Uint8Array(n*2);
+   const scale=1/(layer==="branches"?8192:65535),step=meta.step;
+   for(let i=0,j=0,k=0,h=0;i<n;i++,j+=3,k+=2,h+=4){
+    position[j]=v[i]/step;position[j+1]=v[n+i]/step;position[j+2]=v[2*n+i]/step;
+    normal[j]=ns[i];normal[j+1]=ns[n+i];normal[j+2]=ns[2*n+i];
+    uv[k]=st[i]*scale;uv[k+1]=st[n+i]*scale;
+    ink[h]=col[i];ink[h+1]=col[n+i];ink[h+2]=col[2*n+i];ink[h+3]=col[3*n+i];
+    growth[k]=bend[i];growth[k+1]=bend[n+i];
+   }
+   // Herb bounds are computed after the roots have been reseated.
+   groups.push({layer,position,normal,uv,ink,growth,ix:indices(count,n<65536).slice(),
+    box:layer==="herb"?null:bounds(position)});
+  }
+  if(offset!==bytes.byteLength)throw Error("Incomplete planting data");
+  bytes.transfer?.(0);
+  return {groups,wood:meta.wood};
+ }
  if(task.kind==="lookout"){
   // Decode the Blender lookout in the same background job as decompression.
   const meshes=[];
@@ -205,42 +388,81 @@ async function compute(task){
    meshes.push({id,name,position,normal,parkTone,...ranges});
   }
   if(offset!==bytes.byteLength)throw Error("Invalid Utatsu mesh size");
+  bytes.transfer?.(0);
   return {curb:meta.curb,meshes};
  }
  if(task.kind==="walk"){
   if(meta.key!==task.id)throw Error("Invalid walk "+task.id);
-  const half=new Float32Array(65536);
-  for(let i=0;i<65536;i++){
-   const e=(i>>10)&31,m=i&1023;
-   half[i]=(i>>15?-1:1)*(e?Math.pow(2,e-15)*(1+m/1024):m/16777216);
-  }
-  for(const [group,n,count,lo,hi,seams=0] of meta.chunks){
-   function unpack(T,U,width,read){
-    const input=take(T,n*width),o=new U(n*width);
-    for(let k=0;k<width;k++)for(let j=0;j<n;j++){
-     const v=input[n*k+j];o[j*width+k]=read?read(v,k):v;
-    }
-    return o;
+  // One lookup table per worker, shared by successive destinations.
+  if(!compute.half){
+   const half=compute.half=new Float32Array(65536);
+   for(let i=0;i<65536;i++){
+    const e=(i>>10)&31,m=i&1023;
+    half[i]=(i>>15?-1:1)*(e?Math.pow(2,e-15)*(1+m/1024):m/16777216);
    }
-   const position=unpack(Uint16Array,Float32Array,3,(v,k)=>lo[k]+v*(hi[k]-lo[k])/65535);
-   const uv=unpack(Uint16Array,Float32Array,2,group==="print"?v=>v/65535:v=>half[v]);
-   const normal=unpack(Int8Array,Int8Array,3);
-   const ink=unpack(Uint8Array,Uint8Array,4),detail=unpack(Uint8Array,Uint8Array,2);
+  }
+  const half=compute.half;
+  // First visit the planar views, including the original paint-kind plane.
+  // This gives the exact vertex count per draw group before allocating it.
+  const spans=[];
+  for(const [group,n,count,lo,hi,seams=0] of meta.chunks){
+   const pos=take(Uint16Array,3*n),tex=take(Uint16Array,2*n),ns=take(Int8Array,3*n);
+   const rgba=take(Uint8Array,4*n),mask=take(Uint8Array,2*n);
    const ix=indices(count,n<=65535);
+   if(seams<0||seams>n||offset+seams*16>bytes.byteLength)throw Error("Invalid seam table "+task.id);
+   const ids=seams?take(Uint32Array,seams):null,p=seams?take(Float32Array,seams*3):null;
+   // Shader-driven fish, rides and clockwork must retain their own ranges.
+   let rigid=!["water","glass","mist","tedoriMotion","glow","print","cloth","winter"].includes(group);
+   for(let j=n*3;rigid&&j<n*4;j++)if(rgba[j]>=95||rgba[j]===65)rigid=false;
+   if(task.batch&&rigid)batches.set(group,(batches.get(group)||0)+n);
+   spans.push({group,n,lo,hi,seams,pos,tex,ns,rgba,mask,ix,ids,p,rigid});
+  }
+  const allocate=n=>({position:new Float32Array(3*n),uv:new Float32Array(2*n),
+   normal:new Int8Array(3*n),ink:new Uint8Array(4*n),detail:new Uint8Array(2*n)});
+  for(const [group,n] of batches)batches.set(group,{attrs:allocate(n),offset:0});
+  for(const {group,n,lo,hi,seams,pos,tex,ns,rgba,mask,ix,ids,p,rigid} of spans){
+   // Decode into the final shared buffer, with per-chunk views for bounds,
+   // hangers and decals. No full second copy of the market's 4.57M vertices.
+   const batch=rigid&&batches.get(group);
+   let attrs;
+   if(batch){
+    const a=batch.attrs,from=batch.offset,to=batch.offset+=n;
+    attrs={position:a.position.subarray(from*3,to*3),uv:a.uv.subarray(from*2,to*2),
+     normal:a.normal.subarray(from*3,to*3),ink:a.ink.subarray(from*4,to*4),detail:a.detail.subarray(from*2,to*2)};
+   }else attrs=allocate(n);
+   const {position,uv,normal,ink,detail}=attrs;
+   const dx=hi[0]-lo[0],dy=hi[1]-lo[1],dz=hi[2]-lo[2];
+   for(let j=0,i=0;j<n;j++,i+=3){
+    position[i]=lo[0]+pos[j]*dx/65535;
+    position[i+1]=lo[1]+pos[n+j]*dy/65535;
+    position[i+2]=lo[2]+pos[2*n+j]*dz/65535;
+    normal[i]=ns[j];normal[i+1]=ns[n+j];normal[i+2]=ns[2*n+j];
+   }
+   if(group==="print"){
+    for(let j=0,i=0;j<n;j++,i+=2){uv[i]=tex[j]/65535;uv[i+1]=tex[n+j]/65535;}
+   }else{
+    for(let j=0,i=0;j<n;j++,i+=2){uv[i]=half[tex[j]];uv[i+1]=half[tex[n+j]];}
+   }
+   for(let j=0,i=0,h=0;j<n;j++,i+=4,h+=2){
+    ink[i]=rgba[j];ink[i+1]=rgba[n+j];ink[i+2]=rgba[2*n+j];ink[i+3]=rgba[3*n+j];
+    detail[h]=mask[j];detail[h+1]=mask[n+j];
+   }
    if(seams){
-    if(seams<0||seams>n||offset+seams*16>bytes.byteLength)throw Error("Invalid seam table "+task.id);
-    const ids=take(Uint32Array,seams),p=take(Float32Array,seams*3);
     for(let j=0;j<seams;j++){
      const v=ids[j];
      if(v>=n)throw Error("Invalid seam index "+task.id);
      position[3*v]=p[j];position[3*v+1]=p[seams+j];position[3*v+2]=p[2*seams+j];
     }
    }
-   // Some groups contain skinned-looking fish, clockwork or carnival
-   // rides driven entirely by their vertex shader. Leave those ranges whole.
-   let rigid=!["water","glass","mist","tedoriMotion","glow","print","cloth","winter"].includes(group);
-   for(let i=3;rigid&&i<ink.length;i+=4)if(ink[i]>=95||ink[i]===65)rigid=false;
-   chunks.push({group,n,ix,attrs:{position,uv,normal,ink,detail},bounds:bounds(position),rigid});
+   chunks.push({group,n,ix,attrs,bounds:bounds(position),rigid});
+  }
+  if(task.fittings){
+   try{
+    const data=new Blob([task.fittings]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const plan=await new Response(data).json();
+    const checksum=trailer.getUint32(0,true);
+    if(plan.version===1&&plan.source===checksum&&plan.id===task.id)fitDisplays(plan,chunks,bounds);
+   }catch{/* Missing or mismatched authoring data leaves the static mesh intact. */}
   }
  }else if(task.kind==="region"||summit){
   // The GSI tiles share X and Z samples, but use independent 16-bit Y
@@ -293,11 +515,16 @@ async function compute(task){
  // visibility, original bounds and ray-tracing triangle order stay intact.
  const packs=[],byGroup=new Map();
  for(const chunk of chunks){
-  const group=chunk.group;
-  let pack=task.batch&&chunk.rigid?byGroup.get(group):null;
+  // The market's glass, hot steam and low ice veils have identical
+  // vertex formats. Share storage only. Each item keeps its own depth
+  // sort key, bounds and renderOrder, including when multi-draw is off.
+  const pane=task.batch&&task.id==="omicho"&&(chunk.group==="glass"||chunk.group==="mist");
+  const group=pane?"glazing":chunk.group;
+  const merge=task.batch&&(chunk.rigid||pane);
+  let pack=merge?byGroup.get(group):null;
   if(!pack){
-   pack={parts:[],vertices:0,indices:0};
-   if(task.batch&&chunk.rigid)byGroup.set(group,pack);
+   pack={parts:[],vertices:0,indices:0,pane};
+   if(merge)byGroup.set(group,pack);
    packs.push(pack);
   }
   chunk.pack=packs.indexOf(pack);chunk.start=pack.indices;chunk.count=chunk.ix.length;
@@ -305,10 +532,11 @@ async function compute(task){
  }
  for(const pack of packs){
   const parts=pack.parts,first=parts[0],base=first.attrs;
-  const batching=task.batch&&first.rigid;
+  const batching=task.batch&&(first.rigid||pack.pane);
   const single=parts.length===1;
-  pack.attrs={};
-  for(const k of Object.keys(base)){
+  const batch=batching&&batches.get(first.group);
+  pack.attrs=batch?batch.attrs:{};
+  if(!batch)for(const k of Object.keys(base)){
    const a=base[k],length=pack.vertices*(a.length/first.n);
    pack.attrs[k]=single?(a.buffer===bytes?a.slice():a):new a.constructor(length);
   }
@@ -316,13 +544,16 @@ async function compute(task){
   let v=0;
   for(const chunk of parts){
    if(!single){
-    for(const k of Object.keys(base))pack.attrs[k].set(chunk.attrs[k],v*(base[k].length/first.n));
+    if(!batch)for(const k of Object.keys(base))pack.attrs[k].set(chunk.attrs[k],v*(base[k].length/first.n));
     for(let i=0;i<chunk.count;i++)pack.index[chunk.start+i]=chunk.ix[i]+v;
    }
    if(batching){
     // Fixed runs of adjacent triangles keep painter order even on exact
     // depth ties. A conservative per-run box skips invisible subranges.
-    const stride=3*512,length=Math.ceil(chunk.count/stride);
+    // One range per ice tray. Its fragment shader fades completely
+    // beyond eight metres. Keep the original indices and winding.
+    const cold=pack.pane&&chunk.group==="mist"&&chunk.attrs.ink[3]===121;
+    const stride=cold?12:3*512,length=Math.ceil(chunk.count/stride);
     const boxes=new Float32Array(length*6),p=chunk.attrs.position,ix=chunk.ix;
     for(let i=0,b=0;i<chunk.count;i+=stride,b+=6){
      let x=Infinity,y=x,z=x,X=-x,Y=-x,Z=-x;
@@ -340,20 +571,42 @@ async function compute(task){
    v+=chunk.n;
    delete chunk.ix;delete chunk.attrs;
   }
-  delete pack.parts;
+  delete pack.parts;delete pack.pane;
  }
  const result={meta,chunks,packs};
  if(summit)result.summit=new Float32Array(summit);
+ // All returned views own their buffers. Retire the decompressed source
+ // now so a sleeping worker never keeps a complete second district alive.
+ bytes.transfer?.(0);
  return result;
 }
 
 // Reconstruct the same per-object bounds and attribute types. Only buffer
 // storage is shared. The stock WebGL path also understands drawRange.
+// Each packet belongs to one visit. Renderer caches may retain its attributes
+// until a later draw, even after their GPU objects were deleted. Only retire
+// storage known to come from this packet, never shared canopy textures.
+function packetDisposer(packs){
+ const buffers=new Set();
+ // Ignore small views up front. Unbatched scenes can own thousands of
+ // short attributes, which should be reclaimed normally by the VM.
+ function remember(buffer){
+  if(buffer.byteLength>=65536&&buffer.transfer)buffers.add(buffer);
+ }
+ for(const {index,attrs} of packs){
+  remember(index.buffer);
+  for(const array of Object.values(attrs))remember(array.buffer);
+ }
+ return ()=>{
+  for(const buffer of buffers)if(buffer.byteLength)buffer.transfer(0);
+  buffers.clear();
+ };
+}
 export function installMeshes(packet,Geometry,Attribute,visit){
  const buffers=packet.packs.map(({index,attrs})=>{
   const values={};
   for(const [name,a] of Object.entries(attrs)){
-   const width=name==="uv"||name==="detail"?2:name==="ink"||name==="parkTone"?4:3;
+   const width=name==="uv"||name==="detail"?2:name==="ink"||name==="parkTone"||name==="suspension"?4:3;
    values[name]=new Attribute(a,width,!(a instanceof Float32Array));
   }
   return {values,index:new Attribute(index,1)};
@@ -369,8 +622,10 @@ export function installMeshes(packet,Geometry,Attribute,visit){
   g.setIndex(buf.index);
   if(c.boxes){
    g.setDrawRange(c.start,c.count);
-   g.userData.runs={boxes:c.boxes,stride:c.stride,pad:typeof c.group==="number"?.05:2};
+   const glazing=c.group==="glass"||c.group==="mist";
+   g.userData.runs={boxes:c.boxes,stride:c.stride,glazing,pad:glazing?.18:typeof c.group==="number"?.05:2};
   }
   visit(g,c.group);
  }
+ return packetDisposer(packet.packs);
 }

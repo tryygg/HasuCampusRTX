@@ -100,7 +100,7 @@ function dyeSigns(panelList,prints){
  }
  for(const {pack,ch} of prints){
   const {position:p,normal,ink,uv}=pack.attrs;
-  const take=new Uint8Array(p.length/3);
+  let take;
   // Dynamic lettering is never multi-drawn. Do not touch unknown encodings.
   if(ch.boxes||ch.start||ch.count!==pack.index.length||p.length%12)continue;
   for(let i=0;i<p.length;i+=12){
@@ -134,8 +134,11 @@ function dyeSigns(panelList,prints){
    const label={x,y,z,dx:dx/(w*w),dz:dz/(w*w),h,flip:uv[2*j+2]<u,
                 u:Math.min(u,uv[2*j+2]),v,width,height,color};
    best.letters.push(label);
+   // Keep a print-only chunk untouched when it has no lettering on cloth.
+   if(!take)take=new Uint8Array(p.length/3);
    take.fill(1,j,j+4);
   }
+  if(!take)continue;
   let next=0;
   const ix=pack.index;
   for(let t=0;t<ix.length;t+=3){
@@ -199,8 +202,11 @@ const workrooms=new Set((
  "akaneya chaya fushin hachiban hakuro hamazuru hirai kanazawaya katani koya kurumi "+
  "maki masuho moromi murakami nazoya nishi omicho ootsuka oshizushi ritsuka teraoka "+
  "toan ukeian yanagi yaoyorozu yuzen").split(" "));
+// The fragment shader uses the same list as the CPU height atlas.
+export const metalTop=7;
+export const contactKinds=Object.freeze([1,metalTop,11,25,58,59,75,76,77,79,81]);
 const tops=new Uint8Array(256);
-for(const k of [1,11,25,58,59,75,76,77,79,81])tops[k]=1;
+for(const k of contactKinds)tops[k]=1;
 
 function workAreas(meta){
  if(!workrooms.has(meta.key))return [];
@@ -227,66 +233,100 @@ function workAreas(meta){
  ).slice(0,2);
 }
 
-function tableHeights(parts,room,heights,scale,tx,tz,pad,W,row,w,h){
- const y=room[1];
- // Rasterise only large, flat, upward-facing spans in the table height band.
- for(const {glass,attrs,index,first,last} of parts){
-  if(glass)continue;
-  const {position:p,normal:n,ink}=attrs;
-  for(let k=first;k<last;k+=3){
-   const i=index[k],a=3*i,level=p[a+1];
-   if(level<y+.365||level>y+1.28||n[a+1]<124||!tops[ink[4*i+3]])continue;
-   const b=3*index[k+1],c=3*index[k+2];
-   if(n[b+1]<124||n[c+1]<124||Math.abs(level-p[b+1])>.001||Math.abs(level-p[c+1])>.001)continue;
-   const ux=p[b]-p[a],uz=p[b+2]-p[a+2],vx=p[c]-p[a],vz=p[c+2]-p[a+2],det=ux*vz-uz*vx;
-   if(Math.abs(det)<.0052)continue;
-   const l=Math.max(pad,Math.floor(tx+scale*Math.min(p[a],p[b],p[c]))),
-         r=Math.min(pad-1+w,Math.floor(tx+scale*Math.max(p[a],p[b],p[c]))),
-         bot=Math.max(row+pad,Math.floor(tz+scale*Math.min(p[a+2],p[b+2],p[c+2]))),
-         top=Math.min(row+h+pad-1,Math.floor(tz+scale*Math.max(p[a+2],p[b+2],p[c+2])));
-   const h16=Math.round((level+8)*2048);
-   const du=vz/(det*scale),dv=-uz/(det*scale);
-   for(let j=bot;j<=top;j++){
-    const rx=(l+.5-tx)/scale-p[a],rz=(j+.5-tz)/scale-p[a+2];
-    let u=(rx*vz-rz*vx)/det,v=(rz*ux-rx*uz)/det;
-    for(let col=l;col<=r;col++,u+=du,v+=dv){
-     if(u<-.0001||v<-.0001||u+v>1.0001)continue;
-     const at=W*j+col;
-     if(h16>heights[at])heights[at]=h16;
+function tableHeights(parts,room,heights,data,scale,tx,tz,pad,W,row,w,h){
+ const [x,y,z,X,,Z]=room;
+ const low=y+.365,high=y+1.28;
+ const trays=[];
+ function writeTop(p,a,b,c,ux,uz,vx,vz,det,overlay){
+  const l=Math.max(pad,Math.floor(tx+scale*Math.min(p[a],p[b],p[c]))),
+        r=Math.min(pad-1+w,Math.floor(tx+scale*Math.max(p[a],p[b],p[c]))),
+        bot=Math.max(row+pad,Math.floor(tz+scale*Math.min(p[a+2],p[b+2],p[c+2]))),
+        top=Math.min(row+h+pad-1,Math.floor(tz+scale*Math.max(p[a+2],p[b+2],p[c+2])));
+  const h16=Math.round((p[a+1]+8)*2048);
+  const du=vz/(det*scale),dv=-uz/(det*scale);
+  for(let j=bot;j<=top;j++){
+   const rx=(l+.5-tx)/scale-p[a],rz=(j+.5-tz)/scale-p[a+2];
+   let u=(rx*vz-rz*vx)/det,v=(rz*ux-rx*uz)/det;
+   for(let col=l;col<=r;col++,u+=du,v+=dv){
+    if(u<-.0001||v<-.0001||u+v>1.0001)continue;
+    const at=W*j+col;
+    const rise=h16-heights[at];
+    if(rise<=0)continue;
+    if(overlay){
+     // Alpha marks the accepted tray footprint. Other metal objects
+     // can sit at the same height as wood or ceramic tableware.
+     if(rise<9||rise>51||data[4*at+3])continue;
+     data[4*at+3]=255;
     }
+    heights[at]=h16;
    }
   }
  }
+ // Reuse the renderer's conservative run bounds where they are available.
+ // On the regular path a whole packet becomes a single run.
+ for(const {glass,attrs,index,first,last,boxes,stride} of parts){
+  if(glass)continue;
+  const {position:p,normal:n,ink}=attrs;
+  const step=boxes&&stride>0?stride:last-first;
+  for(let start=first,q=0;start<last;start+=step,q+=6){
+   if(boxes&&(boxes[q]>X||boxes[q+2]>Z||boxes[q+3]<x||boxes[q+5]<z||
+      boxes[q+1]>high||boxes[q+4]<low))continue;
+   const stop=Math.min(last,start+step);
+   for(let k=start;k<stop;k+=3){
+    const i=index[k],a=3*i;
+    const kind=ink[4*i+3];
+    if(!tops[kind]||n[a+1]<124)continue;
+    const level=p[a+1];
+    if(level<low||level>high)continue;
+    const b=3*index[k+1],c=3*index[k+2];
+    if(n[b+1]<124||n[c+1]<124||Math.abs(level-p[b+1])>.001||Math.abs(level-p[c+1])>.001)continue;
+    const ux=p[b]-p[a],uz=p[b+2]-p[a+2],vx=p[c]-p[a],vz=p[c+2]-p[a+2],det=ux*vz-uz*vx;
+    if(Math.abs(det)<.0052)continue;
+    if(kind===metalTop){
+     if(Math.abs(det)>.075)trays.push({p,a,b,c,ux,uz,vx,vz,det});
+    }else writeTop(p,a,b,c,ux,uz,vx,vz,det,false);
+   }
+  }
+ }
+ // Maki's metal trays sit 14 mm above the wooden counter. Only accept
+ // wide flat surfaces 4–25 mm above an existing support. Tall fixtures,
+ // cabinet tops and narrow rails must not replace the table underneath.
+ for(const {p,a,b,c,ux,uz,vx,vz,det} of trays)writeTop(p,a,b,c,ux,uz,vx,vz,det,true);
 }
 function objectBases(parts,room,heights,contacts,scale,tx,tz,W){
- const [x,y,z,X,,Z]=room;
+ const [x,y,z,X,,Z]=room,low=y+.365,high=y+1.38;
  // A high rim should not cast the same dark ring as the bottom of the cup.
  for(const {attrs:{position:p},begin,end} of parts){
   for(let k=begin;k<end;k+=3){
    const level=p[k+1];
-   if(level<y+.365||level>y+1.38||p[k]<x||p[k]>X||p[k+2]<z||p[k+2]>Z)continue;
-   const at=W*Math.floor(tz+p[k+2]*scale)+Math.floor(tx+p[k]*scale);
+   if(level<low||level>high)continue;
+   const u=p[k],v=p[k+2];
+   if(u<x||u>X||v<z||v>Z)continue;
+   // The padded rectangle maps all in-range positions to positive pixels.
+   const at=W*((tz+v*scale)|0)+((tx+u*scale)|0);
    const dh=(level+8)*2048-heights[at];
    if(dh<1.8||dh>=178)continue;
    const weight=Math.round(255*(1-dh/178)*Math.min(1,.5+.078*dh));
-   if(weight<=contacts[at])continue;
-   contacts[at]=weight;
+   if(weight>contacts[at])contacts[at]=weight;
   }
  }
 }
-function soften(heights,contacts,scale,W,H,fine){
+function soften(heights,contacts,data,scale,W,H,fine){
  // RG holds support height in units of 1/2048 m. Bilinear filtering retains it
  // across a flat surface. Nearby ledges, food and the floor reject the mask.
- const data=new Uint8Array(W*H*4);
  // Narrow the penumbra for the finer working tools and thin silk cords.
  const spread=fine?.68:1;
- const offsets=[],weights=[],radius=Math.ceil(.046*scale*spread);
+ // A tight occlusion core and a translucent outer wash. Fade the
+ // kernel to its last texel so a row of cups cannot leave rings.
+ const radius=Math.ceil(.046*scale*spread),n=(2*radius+1)**2;
+ const offsets=new Int32Array(n),weights=new Uint16Array(n);
+ let taps=0;
  for(let j=-radius;j<=radius;j++)for(let i=-radius;i<=radius;i++){
   const d=(i*i+j*j)/(scale*scale*spread*spread);
-  if(d<.0021){
-   offsets.push(j*W+i);
-   weights.push((fine?.78:1)*(.64*Math.exp(-d/.00035)+.36*Math.exp(-d/.00102)));
-  }
+  if(d>=.0021)continue;
+  const shape=.66*Math.exp(-d/.000305)+.34*Math.exp(-d/.001085);
+  offsets[taps]=j*W+i;
+  weights[taps++]=Math.round((fine?203:256)*shape*Math.min(1,(.0021-d)*1750));
  }
  for(let at=0;at<heights.length;at++){
   const h=heights[at];
@@ -299,11 +339,10 @@ function soften(heights,contacts,scale,W,H,fine){
   const edge=lift>2&&lift<108?Math.min(163,48+3*lift):0;
   const weight=Math.max(contacts[at],edge);
   if(!weight)continue;
-  for(let i=0;i<offsets.length;i++){
-   const s=at+offsets[i];
-   if(Math.abs(heights[s]-h)>4)continue;
-   const v=weight*weights[i],p=4*s+2;
-   if(v>data[p])data[p]=v;
+  for(let i=0;i<taps;i++){
+   const s=at+offsets[i],p=4*s+2;
+   const v=(weight*weights[i]+128)>>8;
+   if(v>data[p]&&Math.abs(heights[s]-h)<=4)data[p]=v;
   }
  }
  return {data,W,H};
@@ -316,10 +355,10 @@ function tableMask(packet,areas,coords){
  // to skip whole streets that do not touch either shop, even with multi-draw.
  const parts=[],offsets=new Uint32Array(packet.packs.length);
  for(const ch of packet.chunks){
-  if(ch.group!=="solid"&&ch.group!=="glass")continue;
   const begin=offsets[ch.pack],end=begin+3*ch.n;
   offsets[ch.pack]=end;
-  parts.push({glass:ch.group==="glass",...packet.packs[ch.pack],bounds:ch.bounds,
+  if(ch.group!=="solid"&&ch.group!=="glass")continue;
+  parts.push({glass:ch.group==="glass",...packet.packs[ch.pack],bounds:ch.bounds,boxes:ch.boxes,stride:ch.stride,
               first:ch.start,last:ch.start+ch.count,begin,end});
  }
  const width=Math.max(...rooms.map(r=>r[3]-r[0]));
@@ -328,6 +367,7 @@ function tableMask(packet,areas,coords){
  if(scale<43)return;
  const pad=6,W=Math.ceil(width*scale)+2*pad,H=Math.ceil(depth*scale)+rooms.length*(2*pad+1);
  const heights=new Uint16Array(W*H),contacts=new Uint8Array(W*H);
+ const data=new Uint8Array(W*H*4);
 
  let row=0;
  for(let q=0;q<rooms.length;q++){
@@ -337,19 +377,19 @@ function tableMask(packet,areas,coords){
   const tx=pad-x*scale,tz=row+pad-z*scale;
   areas.set([x,z,X,Z],4*q);
   coords.set([scale/W,scale/H,tx/W,tz/H],4*q);
-  tableHeights(nearby,rooms[q],heights,scale,tx,tz,pad,W,row,w,h);
+  tableHeights(nearby,rooms[q],heights,data,scale,tx,tz,pad,W,row,w,h);
   objectBases(nearby,rooms[q],heights,contacts,scale,tx,tz,W);
   row+=h+2*pad+1;
  }
  const fine=["akaneya","fushin","katani","koya","kurumi","yuzen"].includes(packet.meta.key);
- return soften(heights,contacts,scale,W,H,fine);
+ return soften(heights,contacts,data,scale,W,H,fine);
 }
 
-// Called before material creation. No new content identifiers, extra network
-// requests, disk data or updates in the animation loop.
-export function prepareSurfaces(packet,shared,textures,DataTexture,linear,uniform){
+// Warm materials already reference these uniforms. Fill each scene's
+// own arrays in place so no program inherits the previous shop's mask.
+export function prepareSurfaces(packet,shared,textures,DataTexture,linear){
  bindLinen(packet);
- const areas=new Float32Array(8),coords=new Float32Array(8);
+ const areas=shared.tableAreas.value,coords=shared.tableCoords.value;
  const mask=tableMask(packet,areas,coords);
  let atlas=null;
  if(mask){
@@ -358,7 +398,5 @@ export function prepareSurfaces(packet,shared,textures,DataTexture,linear,unifor
   atlas.generateMipmaps=false;atlas.needsUpdate=true;
   textures.push(atlas);
  }else coords.fill(0);
- shared.tableContact=uniform(atlas);
- shared.tableAreas=uniform(areas);
- shared.tableCoords=uniform(coords);
+ shared.tableContact.value=atlas;
 }

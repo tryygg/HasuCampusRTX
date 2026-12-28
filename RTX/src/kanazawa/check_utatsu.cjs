@@ -1,19 +1,38 @@
-// Run with node check_utatsu.cjs <path-to-assets/kanazawa>. This exercises
+// node check_utatsu.cjs <path-to-assets/kanazawa> [utatsu-fit.bin]. Exercises
 // the shipped decompressor and terrain code, including unbatched WebGL.
 const assert=require("node:assert/strict");
 const fs=require("node:fs"),path=require("node:path");
 const {pathToFileURL}=require("node:url");
+const {cook,normals,planting}=require("./utatsu-bake.cjs");
 
 // Read the stored plant groups independently so a sector boundary cannot
 // hide a split blade. Keep the authored triangle shapes and root UVs.
-function checkPlants(bytes,fitHerbs,sample){
+function checkPlants(bytes,fitHerbs,sample,seatHerbs,seats,packet){
  const len=new DataView(bytes).getUint32(0,true);
  const {step,groups}=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,4,len)));
  let off=4+len,roots=0;
  const herbs=[];
- for(const [layer,n,indices] of groups){
+ assert.equal(packet.groups.length,groups.length);
+ for(const [j,[layer,n,indices]] of groups.entries()){
   const T=n<65536?Uint16Array:Uint32Array;
   const at=(off+19*n+3)&~3;
+  const plant=packet.groups[j];
+  assert.equal(plant.layer,layer);
+  assert.deepEqual(plant.ix,new T(bytes,at,indices));
+  const views=new DataView(bytes,off),scale=1/(layer==="branches"?8192:65535);
+  for(let i=0;i<n;i++){
+   for(let a=0;a<3;a++){
+    const src=a*n+i;
+    if(plant.position[3*i+a]!==Math.fround(views.getInt16(2*src,true)/step)||
+       plant.normal[3*i+a]!==views.getInt8(6*n+src))throw Error("Grove pose "+j+" "+i);
+   }
+   for(let a=0;a<2;a++){
+    const src=a*n+i;
+    if(plant.uv[2*i+a]!==Math.fround(views.getUint16(9*n+2*src,true)*scale)||
+       plant.growth[2*i+a]!==views.getUint8(17*n+src))throw Error("Grove UV "+j+" "+i);
+   }
+   for(let a=0;a<4;a++)if(plant.ink[4*i+a]!==views.getUint8(13*n+n*a+i))throw Error("Grove pigment "+j+" "+i);
+  }
   if(layer==="herb"){
    const p=new Float32Array(3*n),uv=new Float32Array(2*n),ink=new Uint8Array(4*n);
    const v=new Int16Array(bytes,off,n*3),tex=new DataView(bytes,off+9*n,4*n);
@@ -30,7 +49,13 @@ function checkPlants(bytes,fitHerbs,sample){
   off=(at+indices*T.BYTES_PER_ELEMENT+3)&~3;
  }
  assert.equal(off,bytes.byteLength);
+ const cached=planting(bytes);
+ seatHerbs(cached,seats);
  fitHerbs(herbs,sample);
+ for(let i=0;i<herbs.length;i++){
+  assert.deepEqual(cached[i].attributes.position.array,herbs[i].attributes.position.array,"seating changed");
+  assert.deepEqual(cached[i].boundingSphere,herbs[i].boundingSphere);
+ }
  for(const {attributes:{position,uv},original,index:{array:ix}} of herbs){
   const p=position.array;
   for(let i=0;i<position.count;i++){
@@ -55,12 +80,14 @@ async function main(){
  const root=path.resolve(process.argv[2]||".");
  const load=name=>import(pathToFileURL(path.join(root,name+".js")));
  const {processAsset,grassRuns}=await load("jobs");
- const {joinSummit,groundProbe}=await load("utatsu-ground");
+ const api=await load("utatsu-ground");
+ const {joinSummit,groundProbe,groundIndex,openFit}=api;
  const {lookoutSound}=await load("acoustics");
- const {fitHerbs}=await load("grove");
+ const {fitHerbs,seatHerbs}=await load("grove");
  const {destinations}=await load("destinations");
  const paths=JSON.parse(fs.readFileSync(path.join(root,"../../resources.json"),"utf8"));
  assert(paths.includes("assets/kanazawa/utatsu-ground.js"));
+ assert(paths.includes("assets/kanazawa/utatsu-fit.bin"));
  function decode(id,kind,batch){
   const compressed=fs.readFileSync(path.join(root,id));
   return processAsset({id,kind,batch,compressed});
@@ -70,7 +97,38 @@ async function main(){
  assert.deepEqual(plain.summit,fast.summit);
  const patch=joinSummit(look.meshes,plain.summit,look.curb);
  const {position:p,ix}=patch,n=p.length/3;
- const sample=groundProbe(patch),sound=lookoutSound(sample);
+ // Validate the shipped data against a new bake, including the exact float
+ // bits, the source-order collision index and both native draw modes.
+ const file=path.resolve(process.argv[3]||path.join(root,"utatsu-fit.bin"));
+ const raw=cook({...api,fitHerbs,grassRuns},look,plain.summit,planting(plants));
+ const packed=fs.readFileSync(file);
+ const bytes=await processAsset({kind:"raw",id:"utatsu-fit.bin",compressed:packed});
+ assert.deepEqual(Buffer.from(bytes),raw,"outdated fit data");
+ const herbs=planting(plants),unpack=(data,draw=true)=>openFit(data,look,plain.summit,herbs,draw);
+ assert.equal(unpack(null),null);assert.equal(unpack(bytes.slice(0,-4)),null);
+ const stale=bytes.slice(0);
+ new Uint32Array(stale)[1]++;
+ assert.equal(unpack(stale),null,"old version accepted");
+ new Uint32Array(stale)[1]--;new Uint8Array(stale)[stale.byteLength-1]^=1;
+ assert.equal(unpack(stale),null,"payload checksum ignored");
+ const save=look.curb[0];look.curb[0]+=.001;
+ assert.equal(unpack(bytes),null,"modified curb accepted");look.curb[0]=save;
+ const attr=herbs[0].attributes.ink.array;
+ attr[3]^=1;assert.equal(unpack(bytes),null,"stale plant accepted");attr[3]^=1;
+ const baked=unpack(bytes),unbatched=unpack(bytes,false);
+ assert(baked&&unbatched);
+ assert.deepEqual(unbatched.draws,{});
+ assert.deepEqual(baked.shade,api.groundShade(look));
+ const occlusion=(x,z)=>baked.shade[(Math.floor((z+4.5)*32)*512+Math.floor((x+11)*32))*4];
+ for(const [x,z] of [[-3.952,-1.447],[-7.145,-2.02],[-1.357,-.446]])assert(occlusion(x,z)>100,"floating fixture");
+ assert.equal(occlusion(-1.,1.),0,"contact leaking onto trail");
+ assert.deepEqual(unbatched.patch,patch);assert.deepEqual(baked.patch,patch);
+ assert.deepEqual(baked.index,groundIndex(patch));assert.deepEqual(baked.normal,normals(patch));
+ for(let i=0;i<baked.normal.length;i+=3){
+  const a=baked.normal;
+  assert(Math.abs(Math.hypot(a[i],a[i+1],a[i+2])-1)<1e-6&&a[i+1]>0,"bad normal");
+ }
+ const sample=groundProbe(baked.patch,baked.index),sound=lookoutSound(sample);
  const x=i=>p[3*i],y=i=>p[3*i+1],z=i=>p[3*i+2];
  let x0=Infinity,z0=Infinity,x1=-Infinity,z1=-Infinity;
  for(let i=0;i<n;i++){
@@ -148,6 +206,10 @@ async function main(){
  const tiles=checkRegion(plain,false);
  assert.deepEqual(checkRegion(fast,true),tiles);
  const ordered=grassRuns(p,ix);
+ assert.deepEqual(baked.draws[0],ordered);
+ for(const m of look.meshes)if(m.id===20||m.id===21){
+  assert.deepEqual(baked.draws[m.id],grassRuns(m.position,m.ix),"blade culling changed");
+ }
  assert.equal(ordered.runs.offsets.at(-1),ix.length);
  const visits=new Uint8Array(n);
  for(let j=0;j<ordered.runs.offsets.length-1;j++){
@@ -185,7 +247,9 @@ async function main(){
  }
  for(const [x,z] of [[-9.02,7.63],[-6.49,6.98],[4.5,3.04],[5.64,6.2]])assert.equal(sound.surface(x,z),40);
  for(const [x,z] of [[-1.1,1.3],[1.1,5.38],[-6.5,1],[.24,8.8]])assert.equal(sound.surface(x,z),48);
- const roots=checkPlants(plants,fitHerbs,sample);
- console.log(JSON.stringify({triangles:ix.length/3,area,centres,perimeter:boundary.size,tiles,roots,checked,maxStepMm:1000*step}));
+ const trees=await decode("grove.bin","grove",false);
+ const roots=checkPlants(plants,fitHerbs,sample,seatHerbs,baked.seats,trees);
+ console.log("Exact grove sectors",trees.groups.length);
+ console.log(JSON.stringify({triangles:ix.length/3,area,centres,perimeter:boundary.size,tiles,roots,checked,maxStepMm:1000*step,fitBytes:packed.length,spans:baked.seats.counts.length}));
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

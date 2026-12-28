@@ -68,16 +68,23 @@ function shelter(Mesh,Geometry,Attr,Material,No,Ze,uniforms){
  const size=768,raw=new Uint8Array(size*size*4);
  const runoff=uni(0);
  const points=[],v=[],ix=[];
+ const stepX=[2,-2,0,0],stepZ=[0,0,2,-2];
  let ox=0,oz=0,world=null,mask;
  const height=(i,j)=>{const a=(i+j*size)*4;return 159.9-(raw[a]*256+raw[a+1])*319.9/65535};
  function read(r,target,x,z,scene){
    world=scene.uuid;ox=x;oz=z;points.length=0;
    runoff.value=scene.userData.walkExposure?1:0;
-   r.readRenderTargetPixels(target,0,0,size,size,raw);
+   // This Three.js build restores the resolved framebuffer after a
+   // readback. Restore the camera's actual multisample target before
+   // drawing, or the next resolve overwrites this frame with the last.
+   const active=r.getRenderTarget();
+   try{r.readRenderTargetPixels(target,0,0,size,size,raw);}
+   finally{if(active?.samples)r.setRenderTarget(active);}
    for(let j=7;j<size-7;j+=2)for(let i=7;i<size-7;i+=2){
      const h=height(i,j);
      if(h< -47||h>74)continue;
-     for(const [u,v] of [[2,0],[-2,0],[0,2],[0,-2]]){
+     for(let k=0;k<4;k++){
+       const u=stepX[k],v=stepZ[k];
        const lower=height(i+u,j+v),drop=h-lower;
        if(drop<1.86||drop>29||Math.abs(height(i-u,j-v)-h)>.135)continue;
        if(Math.abs(height(i+u*2,j+v*2)-lower)>.64)continue;
@@ -101,8 +108,9 @@ function shelter(Mesh,Geometry,Attr,Material,No,Ze,uniforms){
    const roof=height(Math.floor((p.x-ox)*12+384),Math.floor((oz-p.z)*12+384))>p.y+1.94;
    let best=10,edge;
    for(const q of points){
+     if(q[1]<=p.y+1.6||Math.abs(q[0]-p.x)>=best||Math.abs(q[2]-p.z)>=best)continue;
      const d=Math.hypot(q[0]-p.x,q[2]-p.z,(q[3]-p.y)*.78);
-     if(d<best&&q[1]>p.y+1.6){best=d;edge=[q[0],Math.min(q[1],p.y+1.1),q[2]]}
+     if(d<best){best=d;edge=[q[0],Math.min(q[1],p.y+1.1),q[2]]}
    }
    return {edge,roof,dropCount:points.length};
  }

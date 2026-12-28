@@ -1,6 +1,7 @@
 #pragma once
 #include <d3d12.h>
 #include <dxgi1_6.h>
+#include <cmath>
 #include "presenter.h"
 #include "nvsdk_ngx.h"
 #include "nvsdk_ngx_helpers.h"
@@ -15,7 +16,7 @@ struct Renderer {
  bool recording=false;
  NativeSurface surface;
  std::atomic<unsigned> epoch{0};
- unsigned jobEpoch=0;
+ unsigned jobEpoch=0,document=0;
  void* mappedUpload=nullptr;
  void* mappedReadback=nullptr;
  UINT pitch=0;
@@ -39,13 +40,144 @@ struct Renderer {
   Pair texture;
   UINT64 at=0;
  } flights[2];
+ // Optional --test counters, read only when the allocator's fence already
+ // completed. No timing resources or extra waits in normal play.
+ struct GpuTiming {
+  static constexpr UINT marks=5;
+  ComPtr<ID3D12QueryHeap> heap;
+  Buffer stamps;
+  UINT64 frequency=0;
+  bool pending[2]={};
+  void init(Renderer& r){
+   D3D12_QUERY_HEAP_DESC d={D3D12_QUERY_HEAP_TYPE_TIMESTAMP,2*marks,0};
+   check(r.queue->GetTimestampFrequency(&frequency));
+   check(r.dev->CreateQueryHeap(&d,IID_PPV_ARGS(&heap)));
+   stamps=r.resource(2*marks*sizeof(UINT64),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_HEAP_TYPE_READBACK);
+  }
+  void collect(UINT slot,float* out){
+   if(!pending[slot])return;
+   pending[slot]=false;
+   const SIZE_T begin=slot*marks*sizeof(UINT64);
+   D3D12_RANGE range={begin,begin+marks*sizeof(UINT64)},none={};
+   void* ptr=nullptr;
+   check(stamps->Map(0,&range,&ptr));
+   const auto values=static_cast<const UINT64*>(ptr)+slot*marks;
+   for(UINT i=0;i<marks-1;++i)out[i]=float(1000.*(values[i+1]-values[i])/frequency);
+   stamps->Unmap(0,&none);
+  }
+  void mark(Renderer& r,UINT index){
+   const UINT first=r.active*marks;
+   r.cmd->EndQuery(heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,first+index);
+   if(index+1==marks){
+    r.cmd->ResolveQueryData(heap.Get(),D3D12_QUERY_TYPE_TIMESTAMP,first,marks,stamps.Get(),first*sizeof(UINT64));
+    pending[r.active]=true;
+   }
+  }
+ } timing;
  UINT active=0;
  UINT step=0,w=0,h=0,ow=0,oh=0;
  UINT64 tick=0,frames=0,evals=0;
  HANDLE eventHandle=nullptr;
  Buffer tex[6],staging,input,output,readback;
  Buffer movingRange,currentBias;
- struct Scene { Buffer vertices,blas[3],tlas; UINT count=0; } scene[2];
+ // Conservative projection of tagged *triangles*, independent of camera,
+ // jitter, weather and live-stage mask. Keep it with its own acceleration
+ // structure. No per-frame traversal or full-screen classification pass.
+ struct GlassGrid {
+  float grid[4]{},height[4]{};
+  UINT rows[128][4]{};
+  void build(const BYTE* geometry,const UINT* paint,UINT count,UINT vertices,UINT panes){
+   struct Bounds {float x,z,X,Z;};
+   std::vector<Bounds> list;
+   list.reserve(std::min(panes,count));
+   auto* p=reinterpret_cast<const float*>(geometry);
+   auto* ix=reinterpret_cast<const UINT*>(geometry+12*vertices);
+   // The reflection shader accepts abs(t - receiver distance) < .20 m.
+   // Pad every axis beyond that length, including the edge of the grid.
+   constexpr float pad=.30f;
+   float x0=1e9f,z0=x0,y0=x0,x1=-x0,z1=x1,y1=x1;
+   for(UINT t=0;t<count;t++){
+    if((paint[t]>>24)!=1)continue;
+    Bounds b{1e9f,1e9f,-1e9f,-1e9f};
+    for(UINT j=3*t;j<3*t+3;j++){
+     const UINT k=vertices?ix[j]:j;
+     if(vertices&&k>=vertices)return;
+     auto* v=p+3*k;
+     if(!(std::abs(v[0])<1e5f&&std::abs(v[1])<1e5f&&std::abs(v[2])<1e5f))return;
+     b.x=std::min(b.x,v[0]-pad);b.X=std::max(b.X,v[0]+pad);
+     b.z=std::min(b.z,v[2]-pad);b.Z=std::max(b.Z,v[2]+pad);
+     y0=std::min(y0,v[1]-pad);y1=std::max(y1,v[1]+pad);
+    }
+    x0=std::min(x0,b.x);x1=std::max(x1,b.X);
+    z0=std::min(z0,b.z);z1=std::max(z1,b.Z);
+    list.push_back(b);
+   }
+   if(list.empty()||list.size()!=panes)return; // keep the exhaustive probe
+   grid[0]=x0;grid[1]=z0;grid[2]=128/(x1-x0);grid[3]=128/(z1-z0);
+   height[0]=y0;height[1]=y1;height[2]=1;
+   auto cell=[](float v){return std::clamp(int(v),0,127);};
+   for(auto& b:list){
+    const int left=cell((b.x-x0)*grid[2]),right=cell((b.X-x0)*grid[2]);
+    const int top=cell((b.z-z0)*grid[3]),bottom=cell((b.Z-z0)*grid[3]);
+    for(int z=top;z<=bottom;z++)for(int x=left;x<=right;x++)
+     rows[z][x>>5]|=1u<<(x&31);
+   }
+   if(test){
+    int occupied=0;
+    for(auto& row:rows)for(UINT word:row)for(;word;word&=word-1)occupied++;
+    logline("Glass grid cells="+std::to_string(occupied)+" of 16384");
+   }
+  }
+ };
+ static_assert(480*sizeof(UINT)+sizeof(GlassGrid)<=HEADER-sizeof(UINT));
+ struct Scene {
+  Buffer materials,blas[3],tlas;
+  GlassGrid glassGrid;
+  UINT count=0,key=0,page=0,glass=0;
+  UINT64 lastFence=0,lastSeen=0;
+ } scene[2],recent;
+ ComPtr<IDXGIAdapter3> memoryAdapter;
+ UINT64 checkedAt=0;
+ // The page owns its own cache keys. Neither reloading WebView nor
+ // revisiting a scene with edited buffers may hit an earlier acceleration
+ // structure. Rooms have no keys and the campus has its own persistent slot.
+ bool conserve=true;
+ UINT64 spare=0;
+ void inspectBudget(bool force){
+  const auto now=GetTickCount64();
+  if(!force&&now-checkedAt<1250)return;
+  checkedAt=now;
+  DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+  const bool ok=memoryAdapter&&SUCCEEDED(memoryAdapter->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&info));
+  spare=ok&&info.Budget>info.CurrentUsage?info.Budget-info.CurrentUsage:0;
+  // Hysteresis avoids reloading and discarding when a compositor or another
+  // application draws near the limit. No change to resolution or ray count.
+  MEMORYSTATUSEX mem{};mem.dwLength=sizeof(mem);
+  const bool measured=GlobalMemoryStatusEx(&mem)!=FALSE;
+  const UINT64 freeRam=measured?std::min(mem.ullAvailPhys,mem.ullAvailPageFile):0;
+  const bool low=spare<UINT64(conserve?1536:960)*MiB||
+                 (measured&&freeRam<UINT64(conserve?2560:1536)*MiB);
+  if(low!=conserve||force&&test)
+   logline("Walk cache "+string(low?"trim":"ready")+", DXGI spare MiB="+std::to_string(spare/MiB)+
+           ", available memory MiB="+std::to_string(freeRam/MiB));
+  conserve=low;
+ }
+ void cacheReport(UINT* h){
+  // Called on the GPU thread before the completion message. Check the
+  // budget at most once per interval on an uninterrupted walk.
+  inspectBudget(false);
+  const auto now=GetTickCount64();
+  auto discard=[&](Scene& sc){
+   if(sc.key&&(conserve||sc.page!=document||now-sc.lastSeen>90000)&&sc.lastFence<=fence->GetCompletedValue())sc={};
+  };
+  // The campus has its own slot. Age the two walks independently during
+  // a campus detour, honoring memory pressure and each last-use fence.
+  if(!sceneIndex(h))discard(scene[1]);
+  discard(recent);
+  h[271]=scene[1].page==document?scene[1].key:0;
+  h[272]=recent.page==document?recent.key:0;
+  h[273]=conserve?1:0;
+ }
  // Slot zero is the campus. A walk and a campus interior cannot be
  // active together. Slot selection is independent of the shading flags.
  static UINT sceneIndex(const UINT* header){return header[225]||header[230]?1u:0u;}
@@ -108,21 +240,35 @@ struct Renderer {
  void upload(Buffer& a,const BYTE *data,size_t bytes){
   D3D12_RANGE noReads={0,0};void *p=nullptr;check(a->Map(0,&noReads,&p));memcpy(p,data,bytes);a->Unmap(0,nullptr);
  }
- // The mapping handle belongs to WebView2. Keep its owner alive until the
- // last submission retires. A failure here only selects the staging path.
- HANDLE uploadMapping=nullptr;
+ // The host owns this view through renderer shutdown. Reuse its base
+ // address instead of importing the same mapping a second time. On the
+ // tested stack a file-handle import held commit even after process exit.
+ bool mapOnFirstJob=false;
  ComPtr<ID3D12Heap> mappedHeap;
  Buffer sharedInput;
  UINT bank=0;
- void connectUpload(){
-  auto handle=uploadMapping;
-  uploadMapping=nullptr;
-  if(!handle)return;
+ void connectUpload(BYTE* address){
+  mapOnFirstJob=false;
+  // An imported heap covers both banks and the geometry tail, even when
+  // frames arrive as shared textures. Under pressure only stage the bytes
+  // of the active build. Preserve the same headroom as the cold cache.
+  MEMORYSTATUSEX mem={sizeof(MEMORYSTATUSEX)};
+  if(GlobalMemoryStatusEx(&mem)&&
+     std::min(mem.ullAvailPhys,mem.ullAvailPageFile)<UINT64(2560)*MiB+SHARED+OUT_OFFSET){
+   logline("Staging upload: low memory at first submission");
+   return;
+  }
   try{
+   // D3D12 wraps the entire allocation, so never import a subview.
+   MEMORY_BASIC_INFORMATION span{};
+   if(!address||!VirtualQuery(address,&span,sizeof(span))||
+      span.AllocationBase!=address||span.BaseAddress!=address||span.State!=MEM_COMMIT||
+      span.RegionSize!=SHARED+OUT_OFFSET||span.Protect!=PAGE_READWRITE)
+    throw std::runtime_error("Unexpected WebView2 mapping layout");
    ComPtr<ID3D12Heap> imported;
-   check(dev->OpenExistingHeapFromFileMapping(handle,IID_PPV_ARGS(&imported)));
+   check(dev->OpenExistingHeapFromAddress(address,IID_PPV_ARGS(&imported)));
    auto caps=imported->GetDesc();
-   if(caps.SizeInBytes<SHARED+OUT_OFFSET)throw std::runtime_error("Unexpected heap size");
+   if(caps.SizeInBytes!=SHARED+OUT_OFFSET)throw std::runtime_error("Unexpected heap size");
    D3D12_RESOURCE_DESC d={};
    d.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;d.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
    d.Height=d.DepthOrArraySize=d.MipLevels=d.SampleDesc.Count=1;
@@ -131,7 +277,7 @@ struct Renderer {
    check(dev->CreatePlacedResource(imported.Get(),0,&d,D3D12_RESOURCE_STATE_GENERIC_READ,
                                   nullptr,IID_PPV_ARGS(&sharedInput)));
    mappedHeap=std::move(imported);
-   logline("WebView2 mapped input, two D3D12 upload banks");
+   logline("WebView2 mapped input, two D3D12 upload banks (host address)");
   }catch(const std::exception& e){logline(string("Staging upload: ")+e.what());}
  }
  void verifyCopy(BYTE *source,UINT bytes){
@@ -161,7 +307,12 @@ struct Renderer {
    dev.Reset();
   }
   if(!dev)throw std::runtime_error("DXR 1.1 unavailable");
+  gpu.As(&memoryAdapter);inspectBudget(true);
   D3D12_COMMAND_QUEUE_DESC desc={};check(dev->CreateCommandQueue(&desc,IID_PPV_ARGS(&queue)));
+  if(test&&_wgetenv(L"HASU_GPU_TIMINGS")){
+   try{timing.init(*this);}
+   catch(const std::exception& e){timing.heap.Reset();logline(string("No GPU counters: ")+e.what());}
+  }
   for(auto& f:flights){
    check(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&f.alloc)));
    check(dev->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,f.alloc.Get(),nullptr,IID_PPV_ARGS(&f.cmd)));
@@ -211,33 +362,67 @@ struct Renderer {
    if(FAILED(cmd->Close()))return false;
   }
   scene[index]={};
+  recent={};
   return true;
  }
- void build(BYTE *shared,int index){
+ bool build(BYTE *shared,int index){
   retire();
+  auto* h=reinterpret_cast<UINT*>(shared);
+  const UINT key=index&&h[230]&&!h[225]?h[270]:0;
+  inspectBudget(true);
+  if(h[226]==2){
+   if(!key)return false;
+   if(key==recent.key&&recent.page==document)std::swap(scene[1],recent);
+   if(key!=scene[1].key||scene[1].page!=document||!scene[1].tlas)return false;
+   if(!recent.key||conserve)recent={};
+   logline("Reused walk BLAS + TLAS key="+std::to_string(key));
+   return true;
+  }
   Scene sc;
   UINT count=((UINT*)shared)[224];
-  if(!count||count>(SHARED-MESH)/48)throw std::runtime_error("Invalid geometry size");
-  // One vertex buffer. Each BLAS owns a contiguous subrange. The instance
-  // ID supplies the global triangle offset for material lookups in HLSL.
+  constexpr UINT maxTriangles=(SHARED-MESH)/40;
+  constexpr UINT materialAt=MESH+36*maxTriangles;
+  const UINT indexed=h[274];
+  if(!count||count>maxTriangles||indexed&&(!key||indexed>count*2))
+   throw std::runtime_error("Invalid geometry size");
+  // The BLAS build owns the temporary geometry. Only the compact first
+  // vertex paint table is needed by inline rays after the build fence.
   const UINT offsets[]={0,index?count:((UINT*)shared)[227],index?count:((UINT*)shared)[228],count};
   if(!offsets[1]||offsets[1]>offsets[2]||offsets[2]>count)
    throw std::runtime_error("Invalid live stage ranges");
-  sc.count=count;
-  UINT bytes=count*48;
+  sc.count=count;sc.page=document;sc.key=key;sc.glass=h[275];
+  if(sc.glass)sc.glassGrid.build(shared+MESH,reinterpret_cast<const UINT*>(shared+materialAt),count,indexed,sc.glass);
+  if(index||conserve)recent={};
+  if(index&&(conserve||scene[1].page!=document||spare<UINT64(count)*208+640*MiB))
+   scene[1]={};
+  const UINT bytes=indexed?12*(indexed+count):count*36,paints=count*4;
   Buffer temp=sharedInput;
   if(!temp){
-   temp=resource(bytes,D3D12_RESOURCE_STATE_GENERIC_READ,D3D12_HEAP_TYPE_UPLOAD);
-   upload(temp,shared+MESH,bytes);
+   temp=resource(bytes+paints,D3D12_RESOURCE_STATE_GENERIC_READ,D3D12_HEAP_TYPE_UPLOAD);
+   D3D12_RANGE none={};void *p=nullptr;check(temp->Map(0,&none,&p));
+   memcpy(p,shared+MESH,bytes);memcpy(static_cast<BYTE*>(p)+bytes,shared+materialAt,paints);
+   temp->Unmap(0,nullptr);
   }
-  sc.vertices=resource(bytes,D3D12_RESOURCE_STATE_COPY_DEST);
+  // Under memory pressure build straight from the read-only upload range.
+  // The shared geometry region is exclusively owned by this job until the
+  // build fence retires. Keep the faster device-local path otherwise.
+  Buffer vertices;
+  const UINT geometryStart=sharedInput?MESH:0;
+  if(!conserve)vertices=resource(bytes,D3D12_RESOURCE_STATE_COPY_DEST);
+  const auto points=vertices?vertices->GetGPUVirtualAddress():temp->GetGPUVirtualAddress()+geometryStart;
+  sc.materials=resource(paints,D3D12_RESOURCE_STATE_COPY_DEST);
   D3D12_RAYTRACING_GEOMETRY_DESC geo={};
   geo.Type=D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;geo.Flags=D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
   geo.Triangles.VertexFormat=DXGI_FORMAT_R32G32B32_FLOAT;
   D3D12_RAYTRACING_INSTANCE_DESC instances[3]={};
   UINT instanceCount=0;
-  begin();cmd->CopyBufferRegion(sc.vertices.Get(),0,temp.Get(),sharedInput?MESH:0,bytes);
-  barrier(sc.vertices,D3D12_RESOURCE_STATE_COPY_DEST,READ);
+  begin();
+  if(vertices)cmd->CopyBufferRegion(vertices.Get(),0,temp.Get(),geometryStart,bytes);
+  cmd->CopyBufferRegion(sc.materials.Get(),0,temp.Get(),sharedInput?materialAt:bytes,paints);
+  D3D12_RESOURCE_BARRIER ready[2]={};
+  ready[0].Transition={sc.materials.Get(),0,D3D12_RESOURCE_STATE_COPY_DEST,READ};
+  if(vertices)ready[1].Transition={vertices.Get(),0,D3D12_RESOURCE_STATE_COPY_DEST,READ};
+  cmd->ResourceBarrier(vertices?2:1,ready);
   auto buildAS=[&](Buffer& result,bool top,UINT64 instances)->Buffer{
    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC d={};auto& in=d.Inputs;
    in.Type=top?D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL:D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
@@ -263,8 +448,13 @@ struct Renderer {
   for(UINT part=0;part<3;part++){
    const UINT triangles=offsets[part+1]-offsets[part];
    if(!triangles)continue;
-   geo.Triangles.VertexCount=triangles*3;
-   geo.Triangles.VertexBuffer={sc.vertices->GetGPUVirtualAddress()+48ull*offsets[part],16};
+   geo.Triangles.VertexCount=indexed?indexed:triangles*3;
+   geo.Triangles.VertexBuffer={points+36ull*offsets[part],12};
+   if(indexed){
+    geo.Triangles.IndexFormat=DXGI_FORMAT_R32_UINT;
+    geo.Triangles.IndexCount=triangles*3;
+    geo.Triangles.IndexBuffer=points+12ull*indexed;
+   }
    scratch[part]=buildAS(sc.blas[part],false,0);
    originalSize+=sc.blas[part]->GetDesc().Width;
    handles[instanceCount]=sc.blas[part]->GetGPUVirtualAddress();
@@ -277,12 +467,14 @@ struct Renderer {
   barrier(sizes,UAV,D3D12_RESOURCE_STATE_COPY_SOURCE);
   cmd->CopyBufferRegion(measured.Get(),0,sizes.Get(),0,instanceCount*sizeof(UINT64));
   submit();
-  temp.Reset();
+  // submit(false) retired the build fence. Compaction copies the AS,
+  // not its source mesh, so it needn't coexist with the vertex buffer.
+  vertices.Reset();temp.Reset();sizes.Reset();
   for(auto& buf:scratch)buf.Reset();
   UINT64* actual=nullptr;D3D12_RANGE read={0,instanceCount*sizeof(UINT64)},none={};
   check(measured->Map(0,&read,reinterpret_cast<void**>(&actual)));
   UINT64 compactBytes[3]={};
-  memcpy(compactBytes,actual,instanceCount*sizeof(UINT64));measured->Unmap(0,&none);
+  memcpy(compactBytes,actual,instanceCount*sizeof(UINT64));measured->Unmap(0,&none);measured.Reset();
   Buffer uncompressed[3];
   begin();
   for(UINT j=0;j<instanceCount;j++){
@@ -308,10 +500,18 @@ struct Renderer {
   auto inst=resource(sizeof(instances),D3D12_RESOURCE_STATE_GENERIC_READ,D3D12_HEAP_TYPE_UPLOAD);
   upload(inst,(BYTE*)instances,sizeof(instances));
   auto st=buildAS(sc.tlas,true,inst->GetGPUVirtualAddress());submit();
+  if(index&&scene[1].key&&!conserve)recent=std::move(scene[1]);
   scene[index]=std::move(sc);
+  for(auto& buf:uncompressed)buf.Reset();
+  st.Reset();inst.Reset();
+  if(test)logline("DXR build input="+std::to_string(bytes+paints)+" retained materials="+
+    std::to_string(paints)+" indexed vertices="+std::to_string(indexed)+
+    " direct upload bytes="+std::to_string(conserve?bytes:0));
+  inspectBudget(true);
   logline("DXR scene "+std::to_string(index)+" BLAS + TLAS built, triangles="+std::to_string(count));
   if(!index)logline("DXR instances: common="+std::to_string(offsets[1])+" closed="+
     std::to_string(offsets[2]-offsets[1])+" open="+std::to_string(count-offsets[2]));
+  return true;
  }
  // No extra full-resolution surfaces for campus, rooms, or static walks.
  // Retire outstanding lists before reusing their shader-visible descriptors.
@@ -335,6 +535,11 @@ struct Renderer {
   dlss=nullptr;
   w=width;h=height;ow=targetX;oh=targetY;
   motionViews(false);
+  // All frame lists have retired, the old feature is detached and its
+  // descriptors will be rewritten before the next dispatch. Free the
+  // old set first even on a change between DLAA and DLSS at equal output.
+  for(auto& image:tex)image.Reset();
+  output.Reset();readback.Reset();staging.Reset();input.Reset();
   logline("Render "+std::to_string(w)+"x"+std::to_string(h)+" -> "+std::to_string(ow)+"x"+std::to_string(oh));
   auto handle=heap->GetCPUDescriptorHandleForHeapStart();
   for(UINT i=0;i<6;i++){
@@ -344,10 +549,7 @@ struct Renderer {
   }
   dev->CreateShaderResourceView(tex[5].Get(),nullptr,handle);handle.ptr+=step;
   dev->CreateShaderResourceView(tex[0].Get(),nullptr,handle);
-  // The GPU stream never needs a full-frame upload or a byte buffer.
-  staging.Reset();input.Reset();
   output=resource(4*pitch*oh+4,UAV);
-  readback.Reset();
   if(!direct){
    readback=resource(4*ow*oh+4,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_HEAP_TYPE_READBACK);
    check(readback->Map(0,nullptr,&mappedReadback));
@@ -448,6 +650,7 @@ struct Renderer {
   if(!data[0]||!data[1]||!data[2]||!data[3]||UINT64(data[0])*data[1]>(OUT_OFFSET-2*HEADER)/8||UINT64(data[2])*data[3]>(MESH-OUT_OFFSET)/4)
     throw std::runtime_error("Invalid resolution");
   auto& sc=scene[sceneIndex((UINT*)shared)]; if(!sc.tlas)throw std::runtime_error("Scene unavailable");
+  if(timing.heap)timing.collect(active,reinterpret_cast<float*>(shared)+276);
   if(surface.enabled){
    try{
     surface.prepare(queue.Get(),data[2],data[3],reinterpret_cast<float*>(shared)+236,[this]{retire();});
@@ -457,6 +660,9 @@ struct Renderer {
   resize(data[0],data[1],data[2],data[3],data[7]!=0);
   auto* header=reinterpret_cast<UINT*>(shared);
   header[232]=pitch;header[233]=direct&&surface.hdr;header[234]=direct;
+  // Persist this with the BLAS, including cache hits and the campus slot.
+  header[275]=sc.glass;
+  if(sc.glass)memcpy(header+480,&sc.glassGrid,sizeof(sc.glassGrid));
   const bool moving=header[260]!=0;
   if(moving!=bool(currentBias)){
    retire();motionViews(moving);header[261]=0;
@@ -506,7 +712,7 @@ struct Renderer {
    cmd->SetComputeRootConstantBufferView(0,constants);
    if(!pair||compare)cmd->SetComputeRootShaderResourceView(1,input->GetGPUVirtualAddress()+HEADER);
    cmd->SetComputeRootShaderResourceView(2,sc.tlas->GetGPUVirtualAddress());
-   cmd->SetComputeRootShaderResourceView(3,sc.vertices->GetGPUVirtualAddress());
+   cmd->SetComputeRootShaderResourceView(3,sc.materials->GetGPUVirtualAddress());
    cmd->SetComputeRootUnorderedAccessView(4,output->GetGPUVirtualAddress());
    auto handle=heap->GetGPUDescriptorHandleForHeapStart();
    cmd->SetComputeRootDescriptorTable(5,handle);handle.ptr+=step*3;
@@ -521,7 +727,9 @@ struct Renderer {
   };
   bind();
   auto shade=[&](bool gpu){
+   if(timing.heap&&(!compare||gpu))timing.mark(*this,0);
    cmd->SetPipelineState(gpu?lightGPU.Get():light.Get());cmd->Dispatch((w+7)/8,(h+7)/8,1);sync();
+   if(timing.heap&&(!compare||gpu))timing.mark(*this,1);
    cmd->SetPipelineState(gpu?resolveGPU.Get():resolve.Get());cmd->Dispatch((w+7)/8,(h+7)/8,1);
   };
   ResolvedAudit audit;
@@ -542,6 +750,7 @@ struct Renderer {
    readyForResolve[4].UAV.pResource=movingRange.Get();
   }
   cmd->ResourceBarrier(moving?5:3,readyForResolve);
+  if(timing.heap)timing.mark(*this,2);
   if(dlss){
    NVSDK_NGX_D3D12_DLSS_Eval_Params ev={};
    ev.Feature.pInColor=tex[0].Get();ev.Feature.pInOutput=tex[5].Get();
@@ -555,6 +764,7 @@ struct Renderer {
    if(!NVSDK_NGX_SUCCEED(result)){submit();throw FeatureError("DLSS evaluation failed");}
    evals++;barrier(tex[5],UAV,READ);bind();
   }
+  if(timing.heap)timing.mark(*this,3);
   cmd->SetPipelineState(present.Get());cmd->Dispatch((ow+7)/8,(oh+7)/8,1);
   // Return the working set to its initial state together.
   D3D12_RESOURCE_BARRIER finish[7]={};
@@ -571,9 +781,11 @@ struct Renderer {
   if(direct)surface.copy(cmd.Get(),output.Get(),pitch);
   else cmd->CopyResource(readback.Get(),output.Get());
   barrier(output,D3D12_RESOURCE_STATE_COPY_SOURCE,UAV);
+  if(timing.heap)timing.mark(*this,4);
   // The first mapped upload may follow thousands of texture frames. Its
   // source still overlaps the live JS header until we select a private bank.
   submit(direct,!pair&&sharedInput&&bank==0);
+  sc.lastFence=tick;sc.lastSeen=GetTickCount64();
   if(compare)audit.verify(*this);
   if(!pair&&test&&header[256])verifyCopy(shared+bank,bytes);
   // Each subsequent mapped upload uses its own header. retire() on entry

@@ -36,6 +36,39 @@ async function testHandoff(){
  if((banks.size>1||!banks.has(0))&&(!banks.has(4096)||!banks.has(268435456)))throw Error("Did not exercise both mapped banks");
  log("Input handoffs "+turn+" banks="+[...banks]);
 }
+// The full-frame CPU upload traces a reference eye ray everywhere.
+// Aim at real, widely separated panes so the audit exercises the positive
+// cases as well as outdoor pixels that should skip that ray.
+async function testGlass(){
+ co.show("day");hR("stage");
+ const panes=[],p=new X(),q=new X(),r=new X();
+ ye.updateMatrixWorld(true);
+ ye.traverse(o=>{
+  if(!o.isMesh||o.isInstancedMesh||o.userData.noShadow||!o.material?.userData?.depth)return;
+  if(o.material.defines?.KIND!==6&&!/window|glass/.test(o.name))return;
+  const a=o.geometry.attributes.position,ix=o.geometry.index;
+  const start=o.geometry.drawRange.start,end=Math.min(ix?.count??a.count,start+o.geometry.drawRange.count);
+  const point=(v,i)=>v.fromBufferAttribute(a,ix?ix.getX(i):i).applyMatrix4(o.matrixWorld);
+  for(let j=start;j+2<end;j+=3){
+   point(p,j);point(q,j+1);point(r,j+2);
+   const n=q.clone().sub(p).cross(r.clone().sub(p));
+   if(n.lengthSq()<.16||Math.abs(n.normalize().y)>.3)continue;
+   const c=p.clone().add(q).add(r).multiplyScalar(1/3);
+   if(panes.some(x=>x.c.distanceToSquared(c)<144))continue;
+   panes.push({c,n});
+  }
+ });
+ if(!panes.length)throw Error("No window triangles to test");
+ const sampled=panes.slice(0,4);
+ for(const {c,n} of sampled)for(const side of [1,-1]){
+  const eye=c.clone().addScaledVector(n,side*1.9);
+  Rd([eye.x,eye.z,Math.atan2(side*n.x,side*n.z),Math.asin(-side*n.y),eye.y-eo()]);
+  setMode(side>0?3:2);texture.reset();me=true;
+  await until(()=>shown>5);
+  if(!texture.active||!direct)throw Error("Window audit unavailable");
+ }
+ log("Window probe views "+sampled.length*2);
+}
 async function testTransfer(){
  await until(()=>co.show&&Ve&&!document.getElementById("loading")&&mode&&shown>5);
  const wasDirect=direct;
@@ -45,6 +78,7 @@ async function testTransfer(){
  campusWeather.choose("cycle",false);
  campusWeather.choose("season","summer");campusWeather.choose("sky","sun");
  campusWeather.advance(0,true);
+ await testGlass();
  for(const [id,m,view] of [
   ["stage",3],["pier",2],["classroom",3],["station",2,"gate"],
   ["saigawa",3,"deck"],["kenrokuen",2,"lantern"],["aquarium",3,"tunnel"],["campus",1]

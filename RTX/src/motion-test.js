@@ -1,4 +1,42 @@
 // Validate the actual R16G16 vectors. The debug view encodes eight steps per pixel.
+function checkActorSamples(){
+ // Synthetic deformation isolates the header and old-pose lifetime from
+ // game input. It never creates or replaces a visible character.
+ const matrixWorld=new Nt(),base=new Float32Array([
+  -.12,.09,.02, -.12,.31,.01, .12,.08,0, .17,.76,.1, .21,.93,.04, .12,1.15,.03
+ ]);
+ const part={base,p:{array:base.slice()},mesh:{visible:true,matrixWorld}};
+ const player={height:1.5,skin:[part],head:[{visible:true,matrixWorld}],dir:.1};
+ const a=new Float32Array(1024),b=new Float32Array(1024);
+ const require=(value,msg)=>{if(!value)throw Error("Actor "+msg);};
+ try{
+  capturePlayer(a,player,true);
+  const n=a[143];
+  require(n>=5&&n<=20,"sample count");
+  for(let j=0;j<n*4;j++)require(a[320+j]===a[400+j],"first frame");
+  part.p.array[2]+=.11;
+  matrixWorld.elements[12]=.26;player.dir+=.22;
+  capturePlayer(b,player,false);
+  let foot=false;
+  for(let j=0;j<n*4;j+=4){
+   require(b[400+j]===a[320+j]&&b[402+j]===a[322+j],"skipped previous pose");
+   require(Math.abs(b[320+j]-b[400+j]-.26)<1e-5,"root transform");
+   if(Math.abs(b[322+j]-b[402+j]-.11)<1e-5)foot=true;
+  }
+  require(foot&&Math.abs(b[141]-Math.sin(-.22))<1e-5,"foot or yaw");
+  capturePlayer(b,player,true);
+  for(let j=0;j<n*4;j++)require(b[320+j]===b[400+j],"pose cut");
+  const shirt={...part,p:{array:base.slice()}};
+  player.skin=[shirt];
+  capturePlayer(b,player,false);
+  require(playerSamples.skin===player.skin,"outfit");
+  for(let j=0;j<n*4;j++)require(b[320+j]===b[400+j],"outfit cut");
+  player.standing=true;player.model={matrixWorld};player.drop=.02;
+  capturePlayer(b,player,false);
+  require(Math.abs(b[136]-.26)<1e-5&&Math.abs(b[137]+.02)<1e-5,"stand-in space");
+  log("Actor MV samples="+n+" transform, foot, yaw, cut, outfit, stand-in OK");
+ }finally{capturePlayer(b,null,true);}
+}
 // Solve a 3x3 system using ONLY the two ordinary view-projection matrices.
 // This double-precision reference never reads the shader's sky transform.
 function skyTransform(){
@@ -55,6 +93,7 @@ const verify={
 };
 function startMotion(){
  if(!co.show||!Ve||document.getElementById("loading")||!shown){setTimeout(startMotion,160);return;}
+ try{checkActorSamples();}catch(e){log("FAIL "+e.stack);send("exit");return;}
  co.show("night");hR("stage");campusWeather.choose("sky","sun");campusWeather.advance(0,true);
  verify.started=true;verify.motionVectors=true;setMode(1);
 }

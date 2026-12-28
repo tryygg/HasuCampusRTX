@@ -53,8 +53,15 @@ function pair(name,select){
   return metrics;
  }
  let before,after,sameA,sameB;
+ const Clock=globalThis.Date,wallTime=Clock.now();
  try{
   performance.now=()=>27182.81;
+  // The station fountain alternates between its message and local time.
+  // A ten-second boundary must not turn into a false culling difference.
+  globalThis.Date=class extends Clock{
+   constructor(...args){super(...(args.length?args:[wallTime]));}
+   static now(){return wallTime;}
+  };
   Ve.render=function(scene,camera){
    const ret=old.call(this,scene,camera);
    if(camera===oe){calls+=Ve.info.render.calls;tris+=Ve.info.render.triangles;}
@@ -62,7 +69,7 @@ function pair(name,select){
   };
   render(c,false);before=render(a,false);sameA=difference(c,a);
   after=render(b,true);render(c,true);sameB=difference(c,b);
- }finally{performance.now=now;Ve.render=old;campusRTX.multiDraw=draw;me=true;}
+ }finally{globalThis.Date=Clock;performance.now=now;Ve.render=old;campusRTX.multiDraw=draw;me=true;}
  const {color,depth,max}=difference(a,b);
  log("BATCH "+name+" "+before+" -> "+after+" color="+color+" depth="+depth+" max="+max+" repeated="+sameA.color+","+sameB.color);
  // Some drivers vary by 1/255 on repeated draws. Keep a fixed upper bound
@@ -71,12 +78,31 @@ function pair(name,select){
  if(after[0]>before[0]||after[1]>before[1])throw Error("Extra draws "+name);
  return after[0]<before[0];
 }
+// A program may be shared by two shops, but its contact mask and mapping
+// must belong to the current scene, including on a warm-compiled material.
+function checkContactBindings(id,scene){
+ const u=scene.userData.lightingUniforms;
+ const hasMask=u.tableCoords.value[0]>0;
+ if(hasMask!==!!u.tableContact.value)throw Error("Contact atlas "+id);
+ if(!hasMask&&(id==="oshizushi"||id==="yanagi"))throw Error("Missing table "+id);
+ const materials=new Set();
+ for(const child of scene.children)if(child.userData.group)materials.add(child.material);
+ if(!materials.size)throw Error("Empty street "+id);
+ for(const mat of materials){
+  for(const key of ["tableAreas","tableCoords","tableContact"]){
+   if(!u[key]||mat.uniforms[key]!==u[key])throw Error("Stale "+key+" in "+id);
+  }
+ }
+ log("Contact bindings "+id+" materials="+materials.size+" mask="+hasMask);
+}
 async function testRanges(){
  await until(()=>co.show&&Ve&&!document.getElementById("loading")&&mode&&shown>4);
  verify.started=true;
  campusWeather.choose("cycle",false);
  if(typeof testGrass==="function")return testGrass();
+ if(typeof testMirror==="function")return testMirror();
  let reduced=0;
+ const checked=new Set();
  if(mipCount!==7)throw Error("Missing foliage checks");
  const rows=[
   ["utatsu","dusk"],["utatsu","day","snow"],["station","night","sun","gate"],
@@ -98,6 +124,9 @@ async function testRanges(){
   campusWeather.advance(0,true);campusWeather.advance(65);
   await tripGo(id,pose);
   if(!kanazawa||(kanazawa.id??"utatsu")!==id)throw Error("Load "+id);
+  if(id!=="utatsu"&&!checked.has(id)){
+   checkContactBindings(id,kanazawa.scene);checked.add(id);
+  }
   kanazawa.changeTime(t);
   setMode(1);await until(()=>shown>7);
   reduced+=pair(allViews?id+"-"+pose+"-"+t:id+"-"+t);

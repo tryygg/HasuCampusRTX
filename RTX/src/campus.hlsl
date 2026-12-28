@@ -11,8 +11,8 @@ cbuffer Params:register(b0){
  column_major float4x4 VP;
  column_major float4x4 prevVP;
  float4 lights[16];
- float4 actor; // world-space center and radius
- float4 lastActor;
+ float4 actor; // world-space foot position and eye height
+ float4 actorPose; // cos/sin of previous yaw relative to now, height, sample count
  float4 lightColorRadius[16];
  float4 season; // spring, summer, autumn, winter
  float4 air;    // cloud cover, mist, rain, falling snow
@@ -26,7 +26,15 @@ cbuffer Params:register(b0){
  uint auditUpload,textureStamp,auditW,auditH;
  uint movingScene,motionHistory;
  float2 priorJitter;
- float4 priorEye;
+ float4 priorEye; // xyz previous camera, w input contains motion tags
+ uint4 cacheControl;
+ uint cachedWalk,conserveMemory,buildVertices,glassTriangles;
+ float4 reserved[11]; // host words 276-319
+ float4 playerSamples[20]; // centre and reciprocal squared influence radius
+ float4 priorSamples[20];
+ float4 paneGrid;   // xz origin, cells per metre
+ float4 paneHeight; // y interval, grid valid
+ uint4 paneRows[128];
 };
 #if GPU_INPUT
 Texture2D<uint4> planes:register(t4);
@@ -34,7 +42,7 @@ Texture2D<uint4> planes:register(t4);
 ByteAddressBuffer src:register(t0);
 #endif
 RaytracingAccelerationStructure world:register(t1);
-ByteAddressBuffer verts:register(t2);
+ByteAddressBuffer trianglePaint:register(t2);
 Texture2D<float4> result:register(t3);
 RWByteAddressBuffer packed:register(u3);
 RWTexture2D<float4> color:register(u0);
@@ -89,6 +97,28 @@ float2 residual(uint x,uint y){
  float2 v=float2(x%123,y-(y<132?9:132))-61.;
  return sign(v)*1.5*(exp2(abs(v)*(1./8.5))-1.);
 }
+// Approximate the visible avatar with sparse measurements from its already
+// posed meshes. Reject the walkable plane before testing the local supports.
+// The tiny support radii keep the wall behind a raised sleeve stationary.
+bool previousPlayerPosition(float3 p,inout float3 oldP){
+ float3 r=p-actor.xyz;
+ if(r.y<.009||r.y>actorPose.z||dot(r.xz,r.xz)>1.)return false;
+ float3 delta=0.;
+ float sum=0.;
+ [loop]for(uint j=0;j<min(20u,(uint)actorPose.w);j++){
+  float4 anchor=playerSamples[j];
+  float3 d=p-anchor.xyz;
+  float w=saturate(1.-dot(d,d)*anchor.w);
+  if(w>0.){
+   float3 shift=priorSamples[j].xyz-anchor.xyz;
+   shift.xz+=(actorPose.x-1.)*d.xz+actorPose.y*float2(d.z,-d.x);
+   w*=w;delta+=shift*w;sum+=w;
+  }
+ }
+ if(sum<1.e-5)return false;
+ oldP=p+delta/sum;
+ return true;
+}
 float3 positionAt(int2 p,float z){
  float2 uv=(float2(p)+.5+jitter.xy)/size();
  float4 a=mul(invVP,float4(uv*float2(2,-2)+float2(-1,1),z*2-1,1));
@@ -116,8 +146,7 @@ float3 skyRadiance(float3 dir){
 // Every ray is tested against the acceleration structure. The hit's screen
 // sample supplies original anime paint where visible, otherwise use its vertex pigment.
 float3 hitLight(uint id,float3 p,bool sheltered){
- uint mat=verts.Load(id*48+12);
- float3 c=rgb(mat);
+
  float4 pr=mul(VP,float4(p,1));
  float2 uv=screen(pr);int2 pixel=int2(uv*size());
  if(pr.w>.1 && all(uv>0) && all(uv<1)){
@@ -126,6 +155,7 @@ float3 hitLight(uint id,float3 p,bool sheltered){
  }
  // Only off-camera colour needs seasonal approximation. The visible
  // surface already carries the exact weather response from the game.
+ float3 c=rgb(trianglePaint.Load(id*4));
  if(sheltered)return c*lerp(1.,.71,mood.z);
  float cold=land.x*smoothstep(.15,.93,season.w+air.w);
  float3 tint=1.+season.z*float3(.04,-.024,-.092)+season.y*float3(-.027,.038,-.017);
@@ -136,7 +166,7 @@ float3 hitLight(uint id,float3 p,bool sheltered){
 float trace(float3 p,float3 dir,float radius,out uint id){
  RayDesc ray;
  ray.Origin=p;ray.Direction=dir;ray.TMin=.012;ray.TMax=radius;
- RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+ RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
  // Bit 0 is permanent scenery, bit 1 is the closed curtain, bit 2 the open set.
  q.TraceRayInline(world,RAY_FLAG_NONE,instanceMask,ray);
  while(q.Proceed()){}
@@ -144,9 +174,32 @@ float trace(float3 p,float3 dir,float radius,out uint id){
  if(q.CommittedStatus()==COMMITTED_TRIANGLE_HIT){id=q.CommittedInstanceID()+q.CommittedPrimitiveIndex();return q.CommittedRayT();}
  return radius;
 }
+// Direct irradiance depends only on visibility. The first blocking
+// triangle suffices. Reflections and bounce still use a closest hit.
+bool occluded(float3 p,float3 dir,float radius){
+ RayDesc ray;
+ ray.Origin=p;ray.Direction=dir;ray.TMin=.012;ray.TMax=radius;
+ RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+ q.TraceRayInline(world,RAY_FLAG_NONE,instanceMask,ray);
+ while(q.Proceed()){}
+ if(q.CommittedStatus()!=COMMITTED_TRIANGLE_HIT)return false;
+ return q.CommittedRayT()<radius;
+}
 float3 disk(float angle,float rad,float3 u,float3 v){return (cos(angle)*u+sin(angle)*v)*rad;}
 float luminance(float3 x){return dot(x,float3(.2126,.7152,.0722));}
 bool liquid(uint kind){return kind==37||kind==109;}
+bool nearPane(float3 p){
+ #if !GPU_INPUT
+ // Cross-check the broad phase against an unculled ray on the CPU-upload
+ // side of the full-frame, byte-for-byte texture audit.
+ if(auditW==W&&auditH==H)return true;
+ #endif
+ if(paneHeight.z==0.)return true;
+ float2 cell=(p.xz-paneGrid.xy)*paneGrid.zw;
+ if(p.y<paneHeight.x||p.y>paneHeight.y||any(cell<0.)||any(cell>=128.))return false;
+ uint2 k=uint2(cell);
+ return (paneRows[k.y][k.x>>5]&(1u<<(k.x&31)))!=0;
+}
 // Smooth gradients over triangular cells. Each corner contributes a compact
 // radial kernel. The derivative gives a continuous slope without straight ridges.
 float2 rippleCorner(float2 delta, int2 cell){
@@ -278,9 +331,7 @@ void light(uint3 tid:SV_DispatchThreadID){
  depth[i]=z;
  float3 oldP=p;
  float dynamic=0;
- if(actor.w>0&&distance(actor.xyz,p)<actor.w){
-  oldP+=lastActor.xyz-actor.xyz;dynamic=1;
- }
+ if(actor.w>0.&&z<1.)dynamic=previousPlayerPosition(p,oldP)?1.:0.;
  // Sky is at infinity. Project a direction (w=0) through the previous
  // unjittered VP. Camera translation must never move the stars.
  float2 samplePixel=float2(i)+.5+jitter.xy;
@@ -292,7 +343,8 @@ void light(uint3 tid:SV_DispatchThreadID){
  }else prevClip=mul(prevVP,float4(oldP,1.));
  float2 mv=screen(prevClip)*size()-samplePixel;
  uint kind=surfaceAt(i);
- if(movingScene){
+ float trackedDepth=0.;
+ if(priorEye.w>0.){
   uint y;
   bool tracked=movingPart(i,kind,y);
   bool clipped=false;
@@ -300,11 +352,12 @@ void light(uint3 tid:SV_DispatchThreadID){
    float2 delta=residual(kind,y);
    clipped=any(abs(delta)>200.);
    kind=y<132?225:(kind>=123?201:255);
+   trackedDepth=min(dist,64000.);
    // The residual is already in the previous camera's pixel space.
    if(!clipped&&!sky)mv+=delta;
   }
   float bias=0.;
-  if(motionHistory&&!reset){
+  if(movingScene&&motionHistory&&!reset){
    // Previous texel centres were sampled at their own Halton offset.
    int2 q=int2(floor(samplePixel+mv-priorJitter));
    bool valid=prevClip.w>.0001&&all(q>=0)&&all(q<int2(W,H));
@@ -317,14 +370,13 @@ void light(uint3 tid:SV_DispatchThreadID){
     bias=(clipped||range<=0.)?1.:smoothstep(tolerance,tolerance*2.,gap);
    }else if(range>0.)bias=1.;
   }
-  currentBias[i]=bias;
+  if(movingScene)currentBias[i]=bias;
  }
  velocity[i]=(reset||prevClip.w<=.0001)?0:clamp(mv,-size(),size());
- radiance[i]=float4(0,0,0,0);
- normalZ[i]=float4(0,0,0,min(64000.,dist));
+ // The resolve filter uses RGB only. Carry the classified range here so
+ // resolve need not read either input plane again to identify a silhouette.
  // Local walks already shade water with a mirrored scene. Retain its colour
  // and reprojection without smudging reflections with ground AO or snow.
- if(localScene&&kind==163)return;
  bool inside=mood.w>.5||(localScene&&kind==201);
  bool market=localScene&&sun.w==5.;
  bool dry=inside||(localScene&&(kind==225||kind==235));
@@ -335,7 +387,11 @@ void light(uint3 tid:SV_DispatchThreadID){
   normalZ[i]=float4(0.,1.,0.,-dist);
   return;
  }
- if(!instanceMask||z>.999998||dist>72.||dist<.14)return;
+ if((localScene&&kind==163)||!instanceMask||z>.999998||dist>72.||dist<.14){
+  radiance[i]=float4(0,0,0,trackedDepth);
+  normalZ[i]=float4(0,0,0,min(64000.,dist));
+  return;
+ }
  float3 N=normalAt(i,p,V);
  normalZ[i]=float4(N,dist);
  float3 up=abs(N.y)<.94?float3(0,1,0):float3(1,0,0);
@@ -366,14 +422,14 @@ void light(uint3 tid:SV_DispatchThreadID){
  if(!dry && mood.z<.5){
   float f=dot(N,sun.xyz);
   if(f>.035){
-   uint k;float3 S=normalize(sun.xyz+disk(seed,.019,U,B));
-   float hit=trace(origin,S,28.,k);
+   float3 S=normalize(sun.xyz+disk(seed,.019,U,B));
+   bool blocked=occluded(origin,S,28.);
    float3 warm=lerp(float3(1.,.85,.63),float3(1.,.62,.35),mood.y);
    float nd=smoothstep(.03,.67,f);
-   float3 delta=hit<28.?-albedo*float3(.211,.169,.093):warm*(.158+.078*mood.y)*albedo*(1.-.66*l);
+   float3 delta=blocked?-albedo*float3(.211,.169,.093):warm*(.158+.078*mood.y)*albedo*(1.-.66*l);
    float clearSky=1.-saturate(.94*air.x+.25*air.y);
    diff+=nd*delta*clearSky*(1.-.24*snow);
-   if(hit>=28.)diff+=warm*.024*wet*pow(saturate(dot(reflect(-V,N),S)),54.)*clearSky;
+   if(!blocked)diff+=warm*.024*wet*pow(saturate(dot(reflect(-V,N),S)),54.)*clearSky;
   }
  }
  // Select by irradiance at this receiver. The host already culled by view,
@@ -401,7 +457,7 @@ void light(uint3 tid:SV_DispatchThreadID){
   [unroll]for(int lobe=0;lobe<2;lobe++){
    uint li=lobe?secondary:sourceIndex;
    float3 L=lights[li].xyz-origin;
-   float len=length(L),strength=lobe?second:weight;uint k;
+   float len=length(L),strength=lobe?second:weight;
    if(strength>.005&&len>.15){
     float3 dir=normalize(L+disk(seed+lobe*2.4,min(.078,len*.024),U,B));
     // A hand modelled fixture surrounds the point light. Stop at its
@@ -409,45 +465,59 @@ void light(uint3 tid:SV_DispatchThreadID){
     // A close receiver never skips more than a third of the segment.
     float shell=localScene?clamp(.046*lightColorRadius[li].w,.065,.38):.063;
     float reach=len-min(.33*len,shell);
-    float t=trace(origin,dir,reach,k);
+    bool blocked=occluded(origin,dir,reach);
     float3 lamp=lightColorRadius[li].rgb;
     float energy=lampMix*(strength/(1.+.53*(weight+second)))*exp(dry?0.:-len*(.071*air.y+.022*air.z));
     // The original local fill is in the supplied image. Add a restrained
     // line-of-sight correction and wet glint, not a second full lamp.
     float lobeWet=wet*pow(saturate(dot(reflect(-V,N),dir)),32.);
     float3 reflected=lamp*(albedo*.41+.015+.052*lobeWet);
-    diff+=energy*(localScene?.72:1.)*(t>=reach?reflected:-.238*albedo);
+    diff+=energy*(localScene?.72:1.)*(!blocked?reflected:-.238*albedo);
    }
   }
  }
  // The glass pass is separate from water, which uses the raster material ID.
- if(!inside&&dist<55.){
+ // Transparent raster panes are not opaque BVH geometry. Skip the eye
+ // probe entirely if this particular structure has no tagged glass.
+ if(glassTriangles&&!inside&&dist<55.&&nearPane(p)){
   uint prim;float t=trace(eye.xyz,-V,dist+.25,prim);
-  uint tag=verts.Load(prim*48+12)>>24;
-  if(tag==1&&abs(t-dist)<.2){
+  if(abs(t-dist)<.2&&(trianglePaint.Load(prim*4)>>24)==1){
    float3 R=normalize(reflect(-V,N)+disk(seed,.012,U,B));
    uint k;float hit=trace(origin,R,70.,k);
    float3 r=hit<70.?hitLight(k,origin+R*hit,dry):skyRadiance(R);
    diff+=(r-albedo)*(.16+.31*pow(1.-saturate(dot(V,N)),4.));
   }
  }
- radiance[i]=float4(clamp(diff,-min(albedo*.62,.31),.212)*farFade*(1.-.57*dynamic),ao);
+ radiance[i]=float4(clamp(diff,-min(albedo*.62,.31),.212)*farFade*(1.-.57*dynamic),trackedDepth);
 }
+// One clamped two-pixel border per workgroup. Even the last partial
+// group participates in the fetch and barrier before leaving the frame.
+groupshared float4 blockNormal[12*12];
+groupshared float3 blockLight[12*12];
 [numthreads(8,8,1)]
-void resolve(uint3 tid:SV_DispatchThreadID){
- int2 i=tid.xy;if(i.x>=W||i.y>=H)return;
- if(movingScene){
-  uint y;
-  bool tracked=movingPart(i,surfaceAt(i),y);
+void resolve(uint3 tid:SV_DispatchThreadID,uint3 local:SV_GroupThreadID,uint lane:SV_GroupIndex){
+ int2 i=tid.xy;
+ int centre=(int(local.y)+2)*12+int(local.x)+2;
+ int2 topLeft=i-int2(local.xy)-2;
+ for(uint j=lane;j<144;j+=64){
+  int2 v=bound(topLeft+int2(j%12,j/12));
+  blockNormal[j]=normalZ[v];blockLight[j]=radiance[v].rgb;
+ }
+ GroupMemoryBarrierWithGroupSync();
+ if(i.x>=W||i.y>=H)return;
+ if(movingScene||(debugView==3&&priorEye.w>0.)){
+  float trackedDepth=radiance[i].w;
   // light() finishes all reads before this dispatch replaces history. In
   // the optional dual-backend comparison, only the second pass commits it.
   #if !GPU_INPUT
   if(!auditW)
   #endif
-  movingRange[i]=tracked?normalZ[i].w:0.;
+  if(movingScene)movingRange[i]=trackedDepth;
   if(debugView==3){
    float2 xy=velocity[i]*8.+128.;
-   float bits=(tracked?128.:0.)+(currentBias[i]>.5?64.:0.)+(depth[i]>=1.?32.:0.);
+   float bias=0.;
+   if(movingScene)bias=currentBias[i];
+   float bits=(trackedDepth>0.?128.:0.)+(bias>.5?64.:0.)+(depth[i]>=1.?32.:0.);
    color[i]=float4(linearize(float3(xy,bits)/255.),1.);
    return;
   }
@@ -463,18 +533,18 @@ void resolve(uint3 tid:SV_DispatchThreadID){
   color[i]=float4(linearize(float3(xy/255.,depth[i]>=1.?1.:0.)),1.);
   return;
  }
- float4 n=normalZ[i];float3 sum=0.;float weight=0.;
+ float4 n=blockNormal[centre];float3 sum=0.;float weight=0.;
  if(n.w<0.){
   if(!directOutput&&((i.x|i.y)&7)==0)packed.InterlockedAdd(stridePixels*OH*4,1);
   // Suppress isolated bright taps before temporal reconstruction. Use
   // neighbors on the same water layer, never a bright bank or a bridge.
-  float3 center=readColor(i)+radiance[i].rgb;
+  float3 center=readColor(i)+blockLight[centre];
   float3 neighbors=0.;float taps=0.;
   [unroll]for(int q=-1;q<=1;q++){
    [unroll]for(int a=-1;a<=1;a++){
-    int2 b=bound(i+int2(a,q));
-    if((a!=0||q!=0)&&normalZ[b].w<0.&&abs(normalZ[b].w-n.w)<.08-.035*n.w){
-     neighbors+=readColor(b)+radiance[b].rgb;taps++;
+    int b=centre+a+q*12;
+    if((a!=0||q!=0)&&blockNormal[b].w<0.&&abs(blockNormal[b].w-n.w)<.08-.035*n.w){
+     neighbors+=readColor(bound(i+int2(a,q)))+blockLight[b];taps++;
     }
    }
   }
@@ -489,11 +559,11 @@ void resolve(uint3 tid:SV_DispatchThreadID){
  if(instanceMask&&dot(n.xyz,n.xyz)>.1){
   [unroll]for(int y=-2;y<=2;y++){
    [unroll]for(int x=-2;x<=2;x++){
-    int2 b=bound(i+int2(x,y));
-    float4 v=normalZ[b];
+     int b=centre+x+y*12;
+     float4 v=blockNormal[b];
     float norm=saturate(dot(n.xyz,v.xyz));
     float w=norm*norm*exp2(-.32*(x*x+y*y)-abs(n.w-v.w)/(.022+n.w*.011));
-    sum+=radiance[b].rgb*w;weight+=w;
+    sum+=blockLight[b]*w;weight+=w;
    }
   }
  }

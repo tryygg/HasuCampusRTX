@@ -5,8 +5,11 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const root = process.argv[2];
 const src = fs.readFileSync(path.join(root,'streets.js'),'utf8');
+const firstCollider=src.indexOf('function inside(');
+const endColliders=src.indexOf('export function ',firstCollider);
+if(firstCollider<0||endColliders<0)throw Error("Missing walk collision functions");
 const {walkSurface:surface,boxes,marketStops,marketLocation} = new Function(
- src.slice(src.indexOf('function inside('),src.indexOf('export function createWalk('))+
+ src.slice(firstCollider,endColliders)+
  ';return {walkSurface,boxes,marketStops,marketLocation};')();
 if(!src.includes("floor:(x,z,feet)=>floorAt(x,z,feet)"))throw Error("Missing height-aware floor callback");
 const checkpoints = {
@@ -99,7 +102,7 @@ function market(meta,floor){
 const scenes=process.argv.slice(3);
 if(!scenes.length){
  for(const file of fs.readdirSync(root).filter(f=>f.endsWith('.bin'))){
-  if(['district','grove','land','lookout','terrain','station','kazuemachi','higashi','kenrokuen'].includes(file.slice(0,-4)))continue;
+  if(file.endsWith('-attachments.bin')||['utatsu-fit','district','grove','land','lookout','terrain','station','kazuemachi','higashi','kenrokuen'].includes(file.slice(0,-4)))continue;
   scenes.push(file.slice(0,-4));
  }
 }

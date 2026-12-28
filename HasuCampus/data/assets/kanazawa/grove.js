@@ -1,3 +1,4 @@
+import {motion} from "./walk-motion.js";
 // Miharashidai. The planting groups share the campus light and palette presets.
 // Geometry is authored in RTX/src/kanazawa/grove.py. Y up, one unit = 1 m.
 const vertex=`
@@ -7,23 +8,38 @@ uniform vec4 wxLand,wxWind;
 out vec4 pigment;
 out vec3 P,N;
 out vec2 tex,detail;
-void main(){
+#ifdef TRACK_MOTION
+uniform vec4 motionFrame,motionWind;
+out vec4 priorPart;
+#endif
+vec3 swayingPlant(float t,vec3 wind,float snow){
  vec3 p=position;
  // Bend low woody forks only slightly, then flutter at the tips. Wind speed
  // and direction are the field driving the campus trees and weather.
- float t=wxLand.w,phase=dot(p.xz,vec2(.39,.215))+.12*p.y;
+ float phase=dot(p.xz,vec2(.39,.215))+.12*p.y;
  float wave=sin(phase-1.38*t)+.44*sin(2.07*phase-2.14*t+.57*p.y);
  float flex=growth.x;
  #if defined(SPRIG)
    float bend=.027+.045*wave+.009*sin(phase*7.1+p.y*3.55-3.11*t);
  #elif defined(SWARD)
    float bend=.021+.049*wave+.022*sin(phase*6.35-2.06*t);
-   p.y-=min(.05,wxLand.x*flex*.16);
+   p.y-=min(.05,snow*flex*.16);
  #else
    float bend=.018+.024*wave;
  #endif
- p.xz+=wxWind.xy*bend*flex;
- p.y+=.011*wxWind.z*flex*cos(phase*2.7-1.97*t);
+ p.xz+=wind.xy*bend*flex;
+ p.y+=.011*wind.z*flex*cos(phase*2.7-1.97*t);
+ return p;
+}
+void main(){
+ vec3 p=swayingPlant(wxLand.w,wxWind.xyz,wxLand.x);
+ #ifdef TRACK_MOTION
+ priorPart=vec4(p,0.);
+ vec3 offset=p-cameraPosition;
+ if(motionFrame.w>.5&&growth.x>.001&&dot(offset,offset)<2500.){
+  priorPart=vec4(swayingPlant(motionFrame.z,motionWind.xyz,motionWind.w),1.);
+ }
+ #endif
  P=p;N=normal;tex=uv;detail=growth;pigment=ink;
  gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
 }`;
@@ -33,6 +49,7 @@ in vec4 pigment;
 in vec2 tex,detail;
 #ifdef SPRIG
  uniform sampler2D leafMass,leafSpray;
+ float sprayRim;
  float sampleLeaves(float dist,int species){
    float lod=smoothstep(15.,37.,dist);
    vec2 dx=dFdx(tex),dy=dFdy(tex);
@@ -47,6 +64,7 @@ in vec2 tex,detail;
    vec3 face=normalize(cross(dFdx(P),dFdy(P)));
    float view=abs(dot(face,normalize(P-cameraPosition)));
    if(t.a*smoothstep(.058,.291,view)<mix(.424,.392,lod))discard;
+   sprayRim=1.-smoothstep(.466,.961,t.a);
    return t.r;
  }
 #endif
@@ -113,7 +131,15 @@ const leafLight=`
     vec3 ambient=mix(soilInk*.8,skyInk,.55+.45*n.y);
     vec3 linear=tone*tint*(ambient*1.05*(.62+.38*ao)+sunInk*sunny);
     float through=pow(max(dot(d,sun),0.),4.);
-    linear+=tone*sunInk*through*.69*occ*max(.35,n.y)*vec3(1.08,1.02,.885);
+    // Light passing through a spray turns the thinner painted edges warm.
+    // Use the very same mask as the colour and shadow cutouts. Do not grow
+    // the silhouette, even when a winter cluster is falling away.
+    float edgeInk=smoothstep(.26,.76,r)*(.41+.59*ao);
+    float scatter=through*occ*max(.28,n.y)*(1.-.71*wxAir.x);
+    vec3 lightLeak=vec3(1.079,1.024,.866)*(.55+.31*edgeInk);
+    linear+=tone*sunInk*scatter*lightLeak;
+    float edgeGlow=through*edgeInk*(.17+.83*occ)*(1.-.79*wxAir.x);
+    linear+=sunInk*vec3(.041,.032,.009)*edgeGlow*(1.-night);
     linear*=mix(vec3(1.),mix(vec3(.60,.37,.29),vec3(1.66,1.05,.310),smoothstep(.16,.66,k)),dusk);
     linear*=mix(1.,.934,night);
     float groveTone=noise(P.xz*.197+vec2(.04,.141)*P.y);
@@ -127,11 +153,33 @@ const leafLight=`
     vec3 base=c;
     c=wxLeaf(c,P,n.y,night,0.,evergreen);
     c=mix(c,base,.165*wxSeason.y+.117*wxSeason.z);
-    c*=1.-.095*wxSeason.y;
+    c*=1.-.065*wxSeason.y;
+    // Carry the sky colour through the thinner top sprays. Cover, paint
+    // opacity and growth determine the rim without a screen-space outline.
+    float high=smoothstep(-.73,.878,n.y+.28*ndl);
+    float air=.52*ao+.27*high+.21*smoothstep(.13,.83,r);
+    float bright=(1.-night)*(1.-.711*wxAir.x);
+    float facing=.29+.71*smoothstep(-.25,.72,ndl);
+    float back=.24+.76*smoothstep(-.23,.936,dot(sun,d));
+    float rayLight=(.28+.72*occ)*(.38+.62*back)*(.37+.63*facing);
+    float silk=rayLight*(.153+.382*air+.344*sprayRim);
+    vec3 reflection=mix(vec3(.86,.944,.556),vec3(1.,.793,.341),dusk);
+    reflection=mix(reflection,vec3(1.,.83,.683),dawn);
+    vec3 fill=mix(vec3(.071,.12,.109),vec3(.142,.124,.114),tw);
+    c+=fill*(.927-.58*air)*(1.-night)*(.87+.13*occ);
+    c+=max(vec3(0.),reflection-c)*bright*silk*(.431+.709*dusk+.344*dawn);
+    c+=night*vec3(.053,.078,.124)*(.62+.48*air);
     if(wxLand.x>.005){
       vec3 underside=pow(max(linear,vec3(.0001)),vec3(.50))*vec3(.58,.693,.806);
-      float cap=smoothstep(.114,.665,n.y*.42+ndl*.16+.27*r+.23*groveTone-.26*max(0.,d.y));
+      // Snow gathers on upward sprays and leaves room for the cool
+      // underside. Pigment and growth are stable when the canopy moves.
+      float lee=clamp(.5-.5*dot(n.xz,vec2(.886,.463)),0.,1.);
+      float fleck=.36*r+.24*groveTone+.25*ao+.15*lee;
+      float cap=smoothstep(.169,.709,n.y*.455+ndl*.10+.81*fleck-.23*max(0.,d.y));
+      vec3 frost=mix(vec3(.847,.913,1.),vec3(1.03,.91,.786),dusk);
+      frost=mix(frost,vec3(.19,.25,.368),night);
       c=mix(c,mix(underside,c,.11+.89*cap),smoothstep(.016,.32,wxLand.x));
+      c=mix(c,frost,smoothstep(.46,.94,wxLand.x)*cap*occ*edgeInk*.228);
     }
    #elif defined(SWARD)
     float occ=vis(P+vec3(0.,.017,0.));
@@ -143,27 +191,37 @@ const leafLight=`
     if(kind==81){
      c+=vec3(.115,.126,.061)*(1.-smoothstep(.02,.079,abs(tex.x-.5)))*tex.y*(1.-night);
     }
-    c=wxGrass(c);
-    c=wxGround(c,P,n,night,dusk);
+    float tip=smoothstep(.0,.63,tex.y);
+    c*=mix(.909,1.041,tip);
+    c+=hue*vec3(.161,.118,.047)*scatter*tip*occ*(1.-night)*(1.-.65*wxAir.x);
+    c=grassLight(wxGrass(c),occ,tip);
+    vec3 receiver=normalize(n+vec3(0.,wxLand.x*(.33+.56*tip),0.));
+    c=wxGround(c,P,receiver,night,dusk);
+    c*=1.-dot(contactAt(P),vec2(.282,.093))*(1.-.28*tip);
    #else
     float occ=vis(P+sun*.023);
     float r=texture(bark,tex*vec2(1.13,.47)).r;
     float ndl=max(0.,dot(n,sun));
     c=hue*(.731+.57*r)*(.45+.55*ao);
     c*=sqrt(max(vec3(.00002),mix(soilInk,skyInk,.47+.5*n.y)+sunInk*(.103+occ*ndl)));
+    // Pale bark high on the lit side, cool wet fissures in the lee.
+    float groove=smoothstep(.25,.63,r);
+    c*=1.-wxLand.y*(1.-groove)*.151;
     c=wxGround(c,P,n,night,dusk);
+    c*=1.-.112*(1.-smoothstep(.18,.76,ao))*(1.-.55*wxLand.x);
+    c+=mix(vec3(.091,.068,.078),vec3(.029,.04,.065),night)*(.67+.33*ao);
    #endif
-   float density=1.-exp(-.0042*max(dist-5.,0.));
-   vec3 mist=mix(vec3(.522,.681,.788),vec3(.902,.678,.512),tw);
-   c=mix(c,mix(mist,vec3(.064,.087,.156),night),density);
-   o=vec4(wxAerial(c,P,night,dusk,.77),1.);
+   float density=1.-exp(-(.0052+.0049*dusk+.0028*dawn)*max(dist-4.,0.));
+   vec3 mist=mix(vec3(.522,.681,.788),vec3(.952,.753,.565),tw);
+   c=mix(c,mix(mist,vec3(.085,.119,.216),night),density);
+   o=vec4(wxAerial(c,P,night,dusk,.77),trackedAlpha(1.,P));
  }
 `;
 
 // Move the entire plant, including a wind-bent tip, by the displacement at
 // its root. A blade has five vertices, a broad leaf seven. The sector split
 // in grove.py may place the two halves of one plant in different buffers.
-export function fitHerbs(herbs,sample){
+export function fitHerbs(herbs,sample,record){
  const count=herbs.reduce((n,g)=>n+g.attributes.position.count,0);
  const root=new Uint32Array(count),length=new Uint8Array(count),foot=new Uint8Array(count);
  function find(i){
@@ -244,15 +302,65 @@ export function fitHerbs(herbs,sample){
   const p=g.attributes.position.array;
   for(let i=0;i<p.length;i+=3){
    const j=find(base++)*3;
+   record?.(offset[j],offset[j+1],offset[j+2]);
    p[i]+=offset[j];p[i+1]+=offset[j+1];p[i+2]+=offset[j+2];
   }
   g.computeBoundingSphere();g.boundingSphere.radius+=.39;
  }
 }
 
-// Geometry and textures only live for the duration of a visit.
+// Baked displacements are assigned in sector/vertex order. A run may
+// cross a sector break, just like the two halves of a hand-painted sprig.
+export function seatHerbs(herbs,{counts,shift}){
+ let at=0,next=0,x,y,z;
+ for(const g of herbs){
+  const p=g.attributes.position.array;
+  for(let i=0;i<p.length;i+=3){
+   if(!next){
+    next=counts[at];x=shift[3*at];y=shift[3*at+1];z=shift[3*at+2];at++;
+   }
+   p[i]+=x;p[i+1]+=y;p[i+2]+=z;next--;
+  }
+  g.computeBoundingSphere();g.boundingSphere.radius+=.39;
+ }
+}
+
+// Both the lookout and the streets use the original trees. Share the
+// decode and the WebGL texture until the last active or parked visit ends.
+let canopy;
+export function canopyMaps(en,Bn){
+ let lease;
+ function load(){
+   if(lease)return lease.ready;
+   if(!canopy){
+     const entry={users:0,tiles:{}};
+     async function tile(key,name){
+       const image=new Image();
+       image.src=new URL('assets/'+name+'.webp',document.baseURI).href;
+       await image.decode();
+       if(!entry.users)return;
+       const t=new en(image);t.flipY=false;
+       if(key==="bark")t.wrapS=t.wrapT=Bn;
+       t.anisotropy=4;t.needsUpdate=true;entry.tiles[key]=t;
+     }
+     entry.ready=Promise.all([tile("bark","bark.c695b8390e"),tile("leafMass","leafmass.11bc6dfbdd"),
+       tile("leafSpray","leafspray.2015d28267")]).then(()=>entry.tiles);
+     canopy=entry;
+   }
+   lease=canopy;lease.users++;return lease.ready;
+ }
+ function dispose(){
+   if(lease&&!--lease.users){
+     for(const t of Object.values(lease.tiles))t.dispose();
+     canopy=null;
+   }
+   lease=null;
+ }
+ return {load,dispose};
+}
+
 export function makeGrove({scene,shared,common,Mesh,Geometry,Attribute,De,No,Ze,en,Bn,se,X,lightPresets,palettes}){
- const textures=[],materials=[],herbs=[];
+ const maps=canopyMaps(en,Bn),materials=[],herbs=[];
  let freed=false,wood;
  const uniforms={...shared,leafMass:se(null),leafSpray:se(null),bark:se(null),
     sunInk:se(new X()),skyInk:se(new X()),soilInk:se(new X())};
@@ -261,55 +369,34 @@ export function makeGrove({scene,shared,common,Mesh,Geometry,Attribute,De,No,Ze,
    const m=lightPresets[time];
    uniforms.sunInk.value.copy(m.sun);uniforms.skyInk.value.copy(m.sky);uniforms.soilInk.value.copy(m.ground);
  }
- async function map(key,name,repeat=false){
-   const image=new Image();image.src=new URL('assets/'+name+'.webp',document.baseURI).href;
-   await image.decode();
-   if(freed)return;
-   const tile=new en(image);tile.flipY=false;
-   if(repeat)tile.wrapS=tile.wrapT=Bn;
-   tile.anisotropy=4;tile.needsUpdate=true;
-   uniforms[key].value=tile;textures.push(tile);
+ // Allocate before the first await so the real programs can link while
+ // network, image decode and the terrain workers are running.
+ const layers={};
+ for(const [layer,tag] of Object.entries({branches:'BRANCH',flora:'SPRIG',herb:'SWARD'})){
+   const options={glslVersion:No,side:Ze,defines:{[tag]:1},vertexShader:vertex,uniforms};
+   const mat=new De({...options,defines:{[tag]:1,UTATSU_WIND:1,TRACK_MOTION:1},
+    fragmentShader:common+varyings+motion+leafLight});
+   // Keep cutout shadows on foliage, not solid cards or rainproof roofs.
+   if(layer!=='herb')mat.userData.depth=new De({...options,fragmentShader:depth});
+   layers[layer]=mat;materials.push(mat);
  }
- function mesh(bytes){
-   const size=new DataView(bytes).getUint32(0,true);
-   const {step,groups,wood:plan}=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,4,size)));
-   wood=plan;
-   let off=4+size;
-   const layers={};
-   for(const [layer,n,indices] of groups){
-     if(!layers[layer]){
-       const tag={flora:'SPRIG',herb:'SWARD',branches:'BRANCH'}[layer];
-       if(!tag)throw Error('Invalid Utatsu planting group');
-       const options={glslVersion:No,side:Ze,defines:{[tag]:1},vertexShader:vertex,uniforms};
-       const mat=new De({...options,fragmentShader:common+varyings+leafLight});
-       // Cutouts cast an alpha-tested park shadow; never send a solid rectangle
-       // to the ray tracer or count the canopy as a rainproof roof.
-       if(layer!=='herb')mat.userData.depth=new De({...options,fragmentShader:depth});
-       layers[layer]=mat;materials.push(mat);
-     }
+ function mesh(packet){
+   wood=packet.wood;
+   for(const {layer,position,normal,uv,ink,growth,ix,box} of packet.groups){
+     if(!layers[layer])throw Error('Invalid Utatsu planting group');
      const g=new Geometry();
-     const decode=(key,T,U,stride,divisor)=>{
-       const packed=new T(bytes,off,stride*n);off+=packed.byteLength;
-       const a=new U(stride*n);
-       for(let j=0;j<stride;j++)for(let i=0;i<n;i++)a[stride*i+j]=packed[n*j+i]/(divisor||1);
-       g.setAttribute(key,new Attribute(a,stride,!divisor));
-     };
-     decode('position',Int16Array,Float32Array,3,step);
-     decode('normal',Int8Array,Int8Array,3);
-     // SoA packets do not pad individual columns. Odd vertex counts can
-     // leave the UV stream off a two-byte boundary.
-     const tex=new Uint16Array(bytes.slice(off,off+4*n));off+=4*n;
-     const st=new Float32Array(2*n),factor=1/(layer==='branches'?8192:65535);
-     for(let i=0;i<n;i++){st[i*2]=tex[i]*factor;st[i*2+1]=tex[i+n]*factor;}
-     g.setAttribute('uv',new Attribute(st,2));
-     decode('ink',Uint8Array,Uint8Array,4);
-     decode('growth',Uint8Array,Uint8Array,2);
-     off=(off+3)&~3;
-     const T=n<65536?Uint16Array:Uint32Array;
-     const ix=new T(bytes,off,indices);off=(off+ix.byteLength+3)&~3;
-     g.setIndex(new Attribute(ix.slice(),1));
+     if(box){
+       g.computeBoundingSphere();
+       g.boundingSphere.center.set((box[0]+box[3])*.5,(box[1]+box[4])*.5,(box[2]+box[5])*.5);
+       g.boundingSphere.radius=box[6]+.39;
+     }
+     g.setAttribute('position',new Attribute(position,3));
+     g.setAttribute('normal',new Attribute(normal,3,true));
+     g.setAttribute('uv',new Attribute(uv,2));
+     g.setAttribute('ink',new Attribute(ink,4,true));
+     g.setAttribute('growth',new Attribute(growth,2,true));
+     g.setIndex(new Attribute(ix,1));
      if(layer==="herb")herbs.push(g);
-     else {g.computeBoundingSphere();g.boundingSphere.radius+=.39;}
      const m=new Mesh(g,layers[layer]);
      m.name='Utatsu / '+layer;
      m.userData.noShadow=layer!=='branches';
@@ -317,17 +404,16 @@ export function makeGrove({scene,shared,common,Mesh,Geometry,Attribute,De,No,Ze,
      m.renderOrder=layer==='branches'?1:layer==='herb'?2:3;
      scene.add(m);
    }
-   if(off!==bytes.byteLength)throw Error('Incomplete planting data');
  }
  async function load(read){
-   await Promise.all([map("leafMass","leafmass.11bc6dfbdd"),map("leafSpray","leafspray.2015d28267"),
-     map("bark","bark.c695b8390e",true),read('grove.bin').then(bytes=>{if(!freed)mesh(bytes);})]);
+   const [tiles]=await Promise.all([maps.load(),read('grove.bin','grove').then(data=>{if(!freed)mesh(data);})]);
+   if(!freed)for(const key of Object.keys(tiles))uniforms[key].value=tiles[key];
  }
  // Terrain and planting data can decode in either order. Remove the original
  // trees only after both loads finish, leaving the terrain asset unmodified.
- function replant(woods,ground){
+ function replant(woods,ground,seats){
    if(freed)return;
-   fitHerbs(herbs,ground);
+   if(seats)seatHerbs(herbs,seats);else fitHerbs(herbs,ground);
    const g=woods.find(g=>g.attributes.position.count===wood.vertices&&g.index.count===wood.count);
    if(!g)throw Error('Miharashidai planting data does not match terrain.bin');
    const original=g.index.array;
@@ -345,7 +431,7 @@ export function makeGrove({scene,shared,common,Mesh,Geometry,Attribute,De,No,Ze,
  function dispose(){
    freed=true;
    for(const m of materials){m.userData.depth?.dispose();m.dispose();}
-   for(const t of textures)t.dispose();
+   maps.dispose();
  }
- return {load,replant,changeTime,dispose};
+ return {load,replant,herbs,materials,changeTime,dispose};
 }

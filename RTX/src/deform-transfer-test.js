@@ -7,7 +7,10 @@ const verify={
   this.reset=false;this.textureTest=true;texture.reset();
  },
  frame(){
-  if(this.textureTest&&ui[258]){log("Validated object frame "+ui[4]+" history="+ui[261]);this.textureTest=false;}
+  if(this.textureTest&&ui[258]){
+   log((this.wind?"Validated wind frame ":"Validated object frame ")+ui[4]+" history="+ui[261]);
+   this.textureTest=false;
+  }
  }
 };
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -34,8 +37,17 @@ async function exercise(){
    if(!direct||!ui[261]||!ui[260])throw Error("lost history or direct presentation");
   }
  }
+ await tripGo("higashi","avenue");
+ verify.wind=true;
+ for(const m of [3,2]){
+  setMode(m);
+  await until(()=>shown>=10&&mode===m&&f32[267]===1&&ui[7]);
+  if(!direct||!texture.active||ui[260]||ui[261])throw Error("Unexpected wind path");
+  verify.reset=true;
+  await until(()=>!verify.reset&&!verify.textureTest);
+ }
  await tripGo("campus");
- await until(()=>!kanazawa&&!ui[260]&&!ui[230]&&shown>3);
+ await until(()=>!kanazawa&&!ui[260]&&!ui[230]&&!f32[267]&&shown>3);
  log("Object transfer complete");send("exit");
 }
 if(test)setTimeout(()=>exercise().catch(e=>{log("FAIL "+e.stack);send("exit");}),900);

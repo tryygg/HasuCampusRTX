@@ -3,9 +3,30 @@
 const verify={
  started:false,deformVectors:false,original(){},spot:"",cut:false,
  beforeFrame(i){
+  if(this.wind){
+   // Fix the animation clock and move only the wind. A re-evaluation with
+   // the *current* wind at both times would yield an entirely blank field.
+   const {wxLand,wxWind}=campusWeather.uniforms;
+   wxLand.value[3]=12;
+   wxWind.value.set(i<6?[.7,.12,.8,0]:[-.63,-.37,.81,0]);
+   globalThis.__hasuLife=i<10||i>=12;
+  }
   if(this.spot)campusWeather.uniforms.wxLand.value[3]=this.base+i/40+(this.cut?1:0);
  },
  frame(){
+  if(this.wind){
+   const report=this.wind,i=ui[4];
+   if(ui[260]||ui[261]||f32[267]!==1)report.bad=true;
+   if((i===10||i===12)&&ui[5])report.cuts++;
+   if(i===5||i===6||i===8){
+    const pix=new Uint8Array(mem,outStart,OW*OH*4);
+    let changed=0;
+    for(let p=0;p<pix.length;p+=4)if(pix[p+2]>=128&&(pix[p]!==128||pix[p+1]!==128))changed++;
+    report[i]=changed;
+   }
+   if(i>=13)report.done=true;
+   return;
+  }
   if(!this.deformVectors||!ui[260]||!this.spot||direct)return;
   const n=OW*OH,pixels=new Uint8Array(mem,outStart,n*4),old=this.mask;
   const mask=this.mask=this.spare??new Uint8Array(n);this.spare=old;
@@ -42,6 +63,26 @@ async function until(fn,time=35000){
  const start=performance.now();
  while(!fn()){if(performance.now()-start>time)throw Error("Timeout "+fn+" "+Pd());await wait(35);}
 }
+async function checkWind(id,key){
+ const life=globalThis.__hasuLife;
+ verify.spot="";verify.deformVectors=true;setMode(1);
+ await tripGo(id,key);
+ if(!kanazawa||(kanazawa.id??"utatsu")!==id)throw Error(id+" arrival");
+ await until(()=>shown>5&&outside===kanazawa.scene&&f32[267]===1);
+ const report=verify.wind={cuts:0};
+ try{
+  invalidate();me=true;
+  await until(()=>report.done);
+  log("Wind MV "+id+" "+JSON.stringify(report));
+  if(report.bad||report.cuts!==2||report[5]!==0||!(report[6]>20)||report[8]!==0)
+   throw Error("Incorrect wind, history allocation or cut in "+id);
+ }finally{
+  verify.wind=null;verify.deformVectors=false;
+  if(life===undefined)delete globalThis.__hasuLife;else globalThis.__hasuLife=life;
+ }
+ setMode(3);
+ await until(()=>mode===3&&shown>7&&ui[7]&&f32[267]===1&&!ui[260]);
+}
 async function exercise(){
  await until(()=>co.show&&Ve&&!document.getElementById("loading")&&shown>5,110000);
  if(maxMode<3||direct)throw Error("Require NGX and WebGL presentation");
@@ -76,8 +117,11 @@ async function exercise(){
    if(m===3||key==="horse")send("snap:"+key+"-"+m+","+canvas.toDataURL("image/png").split(",")[1]);
   }
  }
+ await checkWind("kenrokuen","oldpine");
+ await checkWind("higashi","avenue");
+ await checkWind("utatsu");
  verify.spot="";await tripGo("campus");
- await until(()=>!kanazawa&&!ui[260]&&!ui[230]&&shown>3);
+ await until(()=>!kanazawa&&!ui[260]&&!ui[230]&&!f32[267]&&shown>3);
  log("Object motion complete");send("exit");
 }
 if(test)setTimeout(()=>exercise().catch(e=>{log("FAIL "+e.stack);send("exit");}),900);

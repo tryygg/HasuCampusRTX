@@ -507,12 +507,20 @@ function connect({Camera,Geometry,Attr,Mesh,Material,Target,Depth,Type,GLSL,Doub
    const active=air[2]+air[3]>.002||ground[0]>.13||greenery[2]+greenery[0]>.002||
                 !!walk&&ground[0]+ground[1]>.001;
    if(!active)return climate.effects?climate.effects.draw(r,world,eye,null):r.render(world,eye);
-   if(!flakes)build();
+   if(!flakes){
+    build();
+    // A new GL context has no copy of the shelter depth texture. Without
+    // invalidation a stationary camera loses its petals, rain and snow
+    // until it crosses a tile boundary or switches to another location.
+    r.domElement?.addEventListener?.("webglcontextrestored",()=>{
+     area=null;key=null;surveyed=false;
+    });
+   }
    const {x,z}=eye.position;
    if(area!==world.uuid||key!==stage||Math.abs(x-ox)>11||Math.abs(z-oz)>11)record(r,world,x,z,stage);
    // Leaves and drying stone need only the depth texture. Read back the
    // CPU shelter grid once, on the first actual rain or snowfall in a tile.
-   if(!surveyed&&climate.effects&&(!walk||air[2]+air[3]+ground[0]>.01)){
+   if(!surveyed&&climate.effects&&air[2]+air[3]+ground[0]>.01){
     climate.effects.record(r,buffer,ox,oz,world);surveyed=true;
    }
    if(walk)walk(buffer.depthTexture,ox,oz);

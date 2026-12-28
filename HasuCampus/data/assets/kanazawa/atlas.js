@@ -41,7 +41,7 @@ const index=new Map(all.map(id=>{
  return [id,normal(words.join(" "))];
 }));
 
-export function createAtlas({panel,trigger,language,caption,visit}){
+export function createAtlas({panel,trigger,language,caption,visit,preview,prime}){
  const css=document.createElement("style");css.textContent=styles;document.head.append(css);
  panel.innerHTML='<header><span class="ka-pin">'+pin+'</span><button type="button" class="ka-back">'+goBack+'</button>'+
   '<h2></h2><span class="ka-count" aria-live="polite"></span>'+
@@ -53,7 +53,12 @@ export function createAtlas({panel,trigger,language,caption,visit}){
  const find=s=>panel.querySelector(s);
  const back=find(".ka-back"),close=find(".ka-close"),home=find(".ka-home"),input=find("input"),grid=find(".ka-grid"),chips=find(".ka-chips");
  let selected="all",detail=null,current=null,scroll=0;
+ if(prime){
+  trigger.addEventListener("pointerenter",prime);
+  trigger.addEventListener("focus",prime);
+ }
  function hide(){
+  preview?.(null);
   if(!panel.hidden&&!detail)scroll=grid.scrollTop;
   panel.hidden=true;trigger.setAttribute("aria-expanded","false");
   input.blur();detail=null;
@@ -62,6 +67,7 @@ export function createAtlas({panel,trigger,language,caption,visit}){
  function homeward(){hide();visit("campus");}
  function open(active){
   if(!panel.hidden)return;
+  prime?.();
   current=active;
   panel.hidden=false;
   trigger.setAttribute("aria-expanded","true");
@@ -80,6 +86,7 @@ export function createAtlas({panel,trigger,language,caption,visit}){
   render(scroll);
  }
  function gallery(id){
+  preview?.(id);
   scroll=grid.scrollTop;detail=id;render();
   back.focus({preventScroll:true});
  }
@@ -100,6 +107,10 @@ export function createAtlas({panel,trigger,language,caption,visit}){
   if(!detail)button.append(element("small","",here?t[12]:note));
   if(ep)button.append(element("span","ka-number","#"+ep));
   button.title=detail?title:name+" · "+note;
+  if(preview){
+   button.onpointerenter=button.onfocus=()=>preview(id);
+   button.onpointerleave=button.onblur=()=>preview(null);
+  }
   button.onclick=()=>{hide();visit(id,key);};
   node.append(button);
   const count=Object.keys(place.views).length;

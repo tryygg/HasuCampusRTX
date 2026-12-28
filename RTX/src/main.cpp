@@ -61,22 +61,69 @@ void patch(string& src,const string& search,const string& replacement){
  src.replace(i,search.length(),replacement);
 }
 void integrate(string& src){
- src.insert(0,"import {processAsset as nativeAssetJob} from \"./kanazawa/jobs.js\";\nimport {waterBounds as makeNativeWaterBounds} from \"./kanazawa/visibility.js\";\nimport {makeLightRig as makeNativeRig} from \"./kanazawa/lighting.js\";\n");
+ src.insert(0,"import {processAsset as nativeAssetJob,previewAsset as hintWalkAsset,trimPreviews as clearWalkAssets} from \"./kanazawa/jobs.js\";\nimport {waterBounds as makeNativeWaterBounds} from \"./kanazawa/visibility.js\";\nimport {makeLightRig as makeNativeRig} from \"./kanazawa/lighting.js\";\n");
  // Keep the distributed campus bundle immutable. Only packets emitted by
  // the local scene loader opt into adjacent indexed draws.
  patch(src,"Ve,Pi,oe,zo,en,Bn},dest);","Ve,Pi,oe,zo,en,Bn,fastDraw:Ve.extensions.has('WEBGL_multi_draw')},dest);");
+ patch(src,"caption:tripCaption,visit:tripGo","caption:tripCaption,visit:tripGo,preview:id=>campusRTX.walks.preview(id),prime:()=>campusRTX.walks.prime()");
+ patch(src,"park=make({","park=campusRTX.walks.take(dest)??make({");
+ patch(src,"await park.load();","await campusRTX.walks.load(park);");
+ patch(src,"previous.dispose();","campusRTX.walks.keep(previous);");
+ patch(src,"kanazawa.dispose();kanazawa=null;","campusRTX.walks.keep(kanazawa);kanazawa=null;");
+ // Reuse the campus renderer's resize path. Only drop temporary camera
+ // targets, never the light maps, exposure, shadows, or scene objects.
+ patch(src,"function C(P,Y){for(let it of[b,v,w,M,T,...S,..._])it?.dispose();",
+   "function releaseView(){if(!b)return false;for(let it of[b,v,w,M,T,...S,..._])it?.dispose();b=v=w=M=T=null;S=[];_=[];return true}function C(P,Y){releaseView();");
+ // Invalidate both campus shadow maps after a context reset. Rebuild
+ // lazily in the campus pass with the actual interpolated lighting.
+ patch(src,"function N(P,Y,ot=null){",
+   "let farDirty=false;function N(P,Y,ot=null){if(farDirty){g(c,h,new X(8,-6,12),420,Wt.uFarM.value,false);farDirty=false;}");
+ patch(src,"return{render:N,still(){V=0},get raw(){return b.texture}",
+   "return{releaseView,resetShadows(){this.refresh();farDirty=true},render:N,still(){V=0},get raw(){return b.texture}");
+ patch(src,"b5=n,Hv()&&(me=!0)","b5=n,campusRTX.walks.trimRooms()&&(me=!0)");
+ patch(src,"return createImageBitmap(l,Object.assign(s.options,", "return campusRTX.staticMaps.decode(l,Object.assign(s.options,");
+ patch(src,"let i=await createImageBitmap(n instanceof Blob?", "let i=await campusRTX.staticMaps.decode(n instanceof Blob?");
+ patch(src,R"JS(Pi.addEventListener("webglcontextrestored",()=>{eu&&ns)JS",
+   R"JS(Pi.addEventListener("webglcontextrestored",async()=>{if(!await campusRTX.staticMaps.restore()||Ve?.getContext().isContextLost())return;es?.resetShadows();eu&&ns)JS");
+ // These baked room and window textures are reference-counted by the
+ // game. Release their restoration records on their own dispose event.
+ patch(src,"i.userData.bytes=Em(i),la(i.userData.bytes),fr(i)",
+   "i.userData.bytes=Em(i),la(i.userData.bytes),campusRTX.staticMaps.room(fr(i))");
+ patch(src,"m.userData.bytes=Em(m),la(m.userData.bytes),fr(m),d[g]=m",
+   "m.userData.bytes=Em(m),la(m.userData.bytes),campusRTX.staticMaps.room(fr(m)),d[g]=m");
  patch(src,"let Et=vt.isScene===!0?vt.overrideMaterial:null;for(let yt=0,zt=j.length;",
    "let Et=vt.isScene===!0?vt.overrideMaterial:null;if(!Et&&j.length>10)campusRTX.warmList(j,vt,Tt,ne);if(vt.userData?.localLighting&&campusRTX.multiDraw(j,vt,Tt,hl,Et))return;for(let yt=0,zt=j.length;");
  patch(src,"if(yt.isBatchedMesh)if(yt._multiDrawInstances",
    "if(Tt.userData.drawPacket){let packet=Tt.userData.drawPacket;Ie.renderMultiDraw(packet.starts,packet.counts,packet.n)}else if(yt.isBatchedMesh)if(yt._multiDrawInstances");
  patch(src,"(await Promise.all(t.map(i=>ai(n(i),!1,!1)))).map(RE)",
    "await Promise.all(t.map(i=>ai(n(i),!1,!1).then(campusRTX.foliage)))");
+ // Keep authoring, RNG order, scene attachment and resource formats intact.
+ // Overlap independent local reads / decodes with the preceding CPU stage.
+ patch(src,R"JS(Ce=new Int16Array(await dn("heights")),al=new Int16Array(await dn("terrain")),li=new Uint8Array(await dn("cover")),cl=new Int16Array(await dn("land")),J8=new Int16Array(await dn("forest")))JS",
+   R"JS([Ce,al,li,cl,J8]=await Promise.all(["heights","terrain","cover","land","forest"].map(async k=>new (k==="cover"?Uint8Array:Int16Array)(await dn(k)))))JS");
+ patch(src,R"JS(let n=(await new md().register(Uv(an)).parseAsync((await an("model")).buffer,"")).scene)JS",
+   R"JS(const nativeBoot=campusRTX.prepareAssets();let n=(await new md().register(Uv(an)).parseAsync((await nativeBoot.take("model")).buffer,"")).scene)JS");
+ for(const auto* name:{"deck","tower","school","cafe","stage-mesh","live","gate-logo","props","flora"}){
+  const string arg=string("(\"")+name+"\")";
+  patch(src,"await dn"+arg,"await nativeBoot.take"+arg);
+ }
+ patch(src,"let o=await gb(ye,n,Ce,dn)","let o=await gb(ye,n,Ce,nativeBoot.take)");
+ patch(src,"let a=await tb(an);","let a=await nativeBoot.take('leafMaps');");
+ patch(src,"let c=await Kb(an),l=await Zb","let c=await nativeBoot.take('stageMaps'),l=await Zb");
+ patch(src,"let h=await Promise.all([\"clouds\",\"streaks\",\"forest\",\"edge\"].map","nativeBoot.land();let h=await Promise.all([\"clouds\",\"streaks\",\"forest\",\"edge\"].map");
+ for(const auto* name:{"road-asphalt","road-walk","road-wall","road-bus","emblem","signs","info","gate-art"}){
+  const string item=string("await ai(an(\"")+name+"\"),!0,";
+  const bool repeat=string(name).rfind("road-",0)==0&&string(name)!="road-bus";
+  patch(src,item+(repeat?"!0)":"!1)"),string("await nativeBoot.take(\"")+name+"\")");
+ }
+ patch(src,"Dc(),Am(ye,()=>!1),Pa(\"\\u8349\")","Dc(),Am(ye,()=>!1),nativeBoot.close(),Pa(\"\\u8349\")");
  patch(src,"Xf=(n,t,e)=>{let i=!1;for(let o=0,s=n.length-1;o<n.length;s=o++){let[r,a]=n[o],[c,l]=n[s];",
    "Xf=(n,t,e)=>{let i=!1;for(let o=0,s=n.length-1;o<n.length;s=o++){let r=n[o][0],a=n[o][1],c=n[s][0],l=n[s][1];");
  // The original cache refresh picks up multi-material actors. The old pass
  // leaves red depth materials installed if a mesh has no userData.depth.
  patch(src,R"JS(let F=[];for(let J of d){let O=J.material.userData.depth;F.push(J.material,J.visible,J.layers.mask),J.layers.mask=1,!O||J.userData.noShadow||nt&&J.userData.far?J.visible=!1:(O.colorWrite=nt&&e.high,J.material=O)}let D=t.background;t.background=null,Wt.uLod.value=nt?0:1,s.setRenderTarget(P),s.clear(),s.render(t,Y),s.setRenderTarget(null),Wt.uLod.value=0,t.background=D,d.forEach((J,O)=>{J.material=F[O*3],J.visible=F[O*3+1],J.layers.mask=F[O*3+2]}),at.multiplyMatrices(Y.projectionMatrix,Y.matrixWorldInverse))JS",
        "campusRTX.shadowPass(d,t,s,P,Y,nt,e.high);at.multiplyMatrices(Y.projectionMatrix,Y.matrixWorldInverse)");
+ patch(src,"n8(i,p),Me().sceneStates[p]","campusRTX.stageFloor(i,p),Me().sceneStates[p]");
  patch(src,"co.set(co.state()+1),me=!0,es.refresh();","co.set(co.state()+1),me=!0,es.refresh(),campusRTX.stageChanged();");
  patch(src,"function $b(n){let i=new Float32Array(614400)","function $b(n){campusRTX.lamps(n);let i=new Float32Array(614400)");
  patch(src,"function C2(){return playerRender(renderWorld)}","function C2(){return playerRender(()=>campusRTX.draw(renderWorld))}");
@@ -148,12 +195,16 @@ struct FrameWorker {
   const auto mode=_wgetenv(L"HASU_TRANSFER");
   return !mode||!_wcsicmp(mode,L"auto")||!_wcsicmp(mode,L"texture");
  }
+ static bool inspectTexture(){
+  const auto mode=_wgetenv(L"HASU_TRANSFER");
+  return test&&mode&&!_wcsicmp(mode,L"texture");
+ }
  enum Result { webgl=0,native=1,stale=2,dropDLSS=3,disableDXR=4,retry=5,dropTexture=6 };
  std::mutex mutex;
  std::condition_variable event;
  std::thread thread;
  BYTE* job=nullptr;
- unsigned serial=0;
+ unsigned serial=0,document=0,jobDocument=0;
  bool closing=false;
  std::atomic<bool> occupied{false},online{false};
  bool activePage=false,pendingReady=false;
@@ -162,9 +213,11 @@ struct FrameWorker {
  static constexpr UINT timeoutMs=1800;
  ULONGLONG since=0;
  UINT waiting=0;
- bool tried=false;
+ bool tried=false,retriedTexture=false;
  void cancelInput(bool reply){
   if(!waiting)return;
+  // A late plane from this pair can no longer belong to a live request.
+  textures.consumed=std::max(textures.consumed,waiting);
   waiting=0;KillTimer(window,1);
   if(reply&&web&&activePage)web->PostWebMessageAsString(L"dropped");
  }
@@ -176,8 +229,21 @@ struct FrameWorker {
   }
   auto p=textures.take(waiting);
   if(p){
+   retriedTexture=false;
    cancelInput(false);post(memory,std::move(p));
   }
+ }
+ void timeout(){
+  if(!waiting||GetTickCount64()-since<timeoutMs)return;
+  // A cold ANGLE compile may delay one plane across a scene cut. Request
+  // a fresh pair instead of disabling the stream for the entire session.
+  // Do not extend the wait repeatedly when the stream really is gone.
+  if(!retriedTexture&&textures.enabled&&activePage&&web){
+   retriedTexture=true;
+   logline("Late texture pair, requesting one fresh frame");
+   cancelInput(true);return;
+  }
+  textures.disable("Missing texture");textureReady();
  }
  void request(){
   UINT stamp=reinterpret_cast<UINT*>(memory)[257];
@@ -194,8 +260,9 @@ struct FrameWorker {
  }
  void navigating(){
   cancelInput(false);
+  retriedTexture=false;
   textures.reset();
-  ++graphics->epoch;activePage=false;pendingReady=false;
+  ++graphics->epoch;++document;activePage=false;pendingReady=false;
  }
  void readyForScript(){
   if(!online.load()||occupied){pendingReady=true;return;}
@@ -207,11 +274,10 @@ struct FrameWorker {
    const bool useShared=graphics->surface.enabled&&!(flag&&!_wcsicmp(flag,L"staging"));
    // Base layout 0..32 MiB input, 32..48 presentation fallback, 48..256
    // static geometry. Reserve a second input bank only for direct output.
-   if(useShared&&SUCCEEDED(e->CreateSharedBuffer(SHARED+OUT_OFFSET,&shared))){
-    HANDLE handle=nullptr;
-    if(SUCCEEDED(shared->get_FileMappingHandle(&handle)))graphics->uploadMapping=handle;
-   }else check(e->CreateSharedBuffer(SHARED,&shared));
+   const bool twoBanks=useShared&&SUCCEEDED(e->CreateSharedBuffer(SHARED+OUT_OFFSET,&shared));
+   if(!twoBanks)check(e->CreateSharedBuffer(SHARED,&shared));
    check(shared->get_Buffer(&memory));
+   graphics->mapOnFirstJob=twoBanks;
    reinterpret_cast<UINT*>(memory)[1023]=0;
   }
   // A new document needs its own sharedbufferreceived event even when
@@ -219,7 +285,8 @@ struct FrameWorker {
   ComPtr<ICoreWebView2_17> out;check(web.As(&out));
   const auto inputMode=_wgetenv(L"HASU_TRANSFER");
   const bool forcePBO=inputMode&&!_wcsicmp(inputMode,L"pbo");
-  const bool useTexture=preferTexture()&&graphics->surface.enabled;
+  // Test-only readback can inspect the same texture input as direct output.
+  const bool useTexture=(graphics->surface.enabled&&preferTexture())||inspectTexture();
   if(!tried&&useTexture&&graphics->lightGPU&&graphics->resolveGPU){
    tried=true;
    try{
@@ -250,20 +317,21 @@ struct FrameWorker {
      std::unique_lock<std::mutex> lk(mutex);
      event.wait(lk,[this]{return closing||job;});
      if(closing)break;
-     current=std::move(pair);src=job;job=nullptr;gpu.jobEpoch=serial;
+     current=std::move(pair);src=job;job=nullptr;gpu.jobEpoch=serial;gpu.document=jobDocument;
     }
     Result code=webgl;
     bool building=false;
     try{
-     if(gpu.uploadMapping)gpu.connectUpload();
+     if(gpu.mapOnFirstJob)gpu.connectUpload(src);
      const auto* head=reinterpret_cast<const UINT*>(src);
+     bool available=true;
      if(head[226]){
       building=true;
-      gpu.build(src,Renderer::sceneIndex(head));
+      available=gpu.build(src,Renderer::sceneIndex(head));
       building=false;retriedBuild=false;
      }
-     if(!gpu.stale())gpu.draw(src,current);
-     code=gpu.stale()?stale:!gpu.direct?webgl:gpu.surface.enabled?native:retry;
+     if(available&&!gpu.stale())gpu.draw(src,current);
+     code=gpu.stale()?stale:!available?retry:!gpu.direct?webgl:gpu.surface.enabled?native:retry;
     }catch(const Renderer::TextureError& e){
      logline(string("Texture input error: ")+e.what());code=dropTexture;
     }catch(const Renderer::FeatureError& e){
@@ -276,6 +344,7 @@ struct FrameWorker {
       retriedBuild=true;code=retry;
      }else code=disableDXR;
     }
+    gpu.cacheReport(reinterpret_cast<UINT*>(src));
     PostMessage(window,WM_APP+2,code,0);
    }
    if(gpu.fence&&gpu.eventHandle){
@@ -289,7 +358,7 @@ struct FrameWorker {
   if(occupied.exchange(true))return;
   {
    std::lock_guard<std::mutex> lk(mutex);
-   pair=std::move(input);job=src;serial=graphics->epoch.load();
+   pair=std::move(input);job=src;serial=graphics->epoch.load();jobDocument=document;
   }
   event.notify_one();
  }
@@ -405,9 +474,7 @@ void attach(ICoreWebView2Controller *c){
 LRESULT CALLBACK proc(HWND hwnd,UINT m,WPARAM wp,LPARAM lp){
  static bool full=false;static WINDOWPLACEMENT place={sizeof(place)};
  if(m==WM_TIMER&&wp==1){
-  if(worker->waiting&&GetTickCount64()-worker->since>=FrameWorker::timeoutMs){
-   worker->textures.disable("Missing texture");worker->textureReady();
-  }
+  worker->timeout();
   return 0;
  }
  if(m==WM_SIZE){bounds();if(controller)controller->put_IsVisible(wp!=SIZE_MINIMIZED);}
@@ -461,7 +528,8 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE,LPWSTR arg,int){
   renderer.start();
   ShowWindow(window,test?SW_SHOWNOACTIVATE:SW_SHOW);
   wstring options=L"--force-high-performance-gpu --use-angle=d3d11 --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion";
-  if(NativeSurface::preferNative()&&FrameWorker::preferTexture())options+=L" --enable-features=msWebView2TextureStream";
+  if((NativeSurface::preferNative()&&FrameWorker::preferTexture())||FrameWorker::inspectTexture())
+   options+=L" --enable-features=msWebView2TextureStream";
   SetEnvironmentVariable(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",options.c_str());
   check(CreateCoreWebView2EnvironmentWithOptions(nullptr,(profile/"WebView").c_str(),nullptr,Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
    [](HRESULT hr,ICoreWebView2Environment *e){
